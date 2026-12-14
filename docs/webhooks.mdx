@@ -41,7 +41,19 @@ X-Awaithumans-Task-Id: tsk_4f8a2c1e9b...
 
 ## Signature verification
 
-The signature is `HMAC-SHA256(body)` using a key HKDF-derived from `AWAITHUMANS_PAYLOAD_KEY`. Both sides need the same `PAYLOAD_KEY` value.
+The signature is `HMAC-SHA256(body)` using a key HKDF-derived from `AWAITHUMANS_WEBHOOK_SECRET`. The awaithumans server and every receiver need the same `WEBHOOK_SECRET` value.
+
+<Warning>
+Give receivers `AWAITHUMANS_WEBHOOK_SECRET`, **never** `AWAITHUMANS_PAYLOAD_KEY`. `PAYLOAD_KEY` also signs dashboard session cookies and encrypts data at rest, so a receiver holding it could forge a reviewer's session.
+
+If `WEBHOOK_SECRET` is unset, the server falls back to signing with a key derived from `PAYLOAD_KEY` (the pre-0.2 behaviour) and logs a warning at boot. The server refuses to start if the two values are identical.
+</Warning>
+
+Generate a secret with:
+
+```bash
+python -c 'import secrets; print(secrets.token_urlsafe(32))'
+```
 
 ### Python receiver
 
@@ -66,7 +78,7 @@ async def callback(request: Request):
     return {"ok": True}
 ```
 
-`verify_signature` is keyword-only and reads `AWAITHUMANS_PAYLOAD_KEY` from the environment — the receiver process needs the same `PAYLOAD_KEY` value that the awaithumans server signs with. The helper lives in `awaithumans.utils.*` deliberately: it has no dependency on the `[server]` extra, so a Temporal worker or LangGraph driver can verify callbacks without installing FastAPI / SQLModel.
+`verify_signature` is keyword-only and reads `AWAITHUMANS_WEBHOOK_SECRET` (and, during rotation, `AWAITHUMANS_WEBHOOK_SECRET_PREVIOUS`) from the environment — the receiver process needs the same secret the awaithumans server signs with. The helper lives in `awaithumans.utils.*` deliberately: it has no dependency on the `[server]` extra, so a Temporal worker or LangGraph driver can verify callbacks without installing FastAPI / SQLModel.
 
 ### TypeScript — using an adapter
 
@@ -110,7 +122,7 @@ app.post("/awaithumans/callback", async (req, res) => {
       workflowId: req.query.wf as string,
       body,
       signatureHeader: req.headers["x-awaithumans-signature"] as string,
-      payloadKey: process.env.AWAITHUMANS_PAYLOAD_KEY!,
+      webhookSecret: process.env.AWAITHUMANS_WEBHOOK_SECRET!,
     });
     res.json({ ok: true });
   } catch (e) {
@@ -124,24 +136,27 @@ app.listen(8765);
 ```ts
 // LangGraph — verify + resume a graph.
 import express from "express";
-import { createWebhookHandler } from "awaithumans/langgraph";
+import { Command } from "@langchain/langgraph";
+import { createLangGraphCallbackHandler } from "awaithumans/langgraph";
 
 import { graph } from "./graph";           // your compiled StateGraph
 import { readRawBody } from "./raw-body";
 
 const app = express();
-const handler = createWebhookHandler({
+const handle = createLangGraphCallbackHandler({
   graph,
-  payloadKey: process.env.AWAITHUMANS_PAYLOAD_KEY!,
+  command: Command,
+  webhookSecret: process.env.AWAITHUMANS_WEBHOOK_SECRET!,
 });
 
 app.post("/awaithumans/callback", async (req, res) => {
   const body = await readRawBody(req);
-  await handler({
+  const result = await handle({
+    threadId: req.query.thread as string,
     body,
     signatureHeader: req.headers["x-awaithumans-signature"] as string,
   });
-  res.json({ ok: true });
+  res.status(result.status).json(result.error ? { error: result.error } : { ok: true });
 });
 
 app.listen(8765);
@@ -149,11 +164,11 @@ app.listen(8765);
 
 ### Other languages
 
-The signing key is **not** `PAYLOAD_KEY` itself — it's an HKDF-SHA256 derivation of `PAYLOAD_KEY` with a channel-scoped salt + info pair. This way the same root key can sign sessions, magic links, AND webhooks without any one of those subkeys ever colliding.
+The signing key is **not** `WEBHOOK_SECRET` itself — it's an HKDF-SHA256 derivation of it with a channel-scoped salt + info pair:
 
 ```
 HKDF-SHA256(
-  ikm  = base64-decode(PAYLOAD_KEY),  # 32 raw bytes
+  ikm  = base64-decode(WEBHOOK_SECRET),  # 32 raw bytes
   salt = b"awaithumans-webhook-v1",
   info = b"v1",
   length = 32,
@@ -165,6 +180,16 @@ Then `signature = HMAC-SHA256(derived_key, body)` and the header value is `sha25
 The Python source is `awaithumans/utils/webhook_signing.py` and the TS source is `packages/typescript-sdk/src/adapters/temporal/index.ts` (look for `verifySignature`). Both are short, single-purpose, and documented — the canonical place to look when porting to Go, Rust, or any other language.
 
 Cross-language compatibility is asserted in the test suite: a body signed by Python verifies in TypeScript and vice versa.
+
+## Rotating the webhook secret
+
+Signatures are computed when a delivery is queued and the same bytes are retried for up to 3 days, so receivers must accept the old secret until those retries drain.
+
+1. **Receivers:** set `AWAITHUMANS_WEBHOOK_SECRET` to the new value and `AWAITHUMANS_WEBHOOK_SECRET_PREVIOUS` to the old one (TS adapters: `webhookSecret` and `previousWebhookSecret`). They now accept both.
+2. **Server:** set `AWAITHUMANS_WEBHOOK_SECRET` to the new value and restart. New deliveries are signed with it.
+3. **After 3 days** (or once the deliveries page shows nothing pending from before the switch), remove the previous secret from receivers.
+
+To migrate off the legacy `PAYLOAD_KEY` path, follow the same steps with the old `PAYLOAD_KEY` value as the "previous" secret, then remove it. Any receiver that ever held `PAYLOAD_KEY` should be treated as having had access to session signing.
 
 ## Retry & backoff
 
@@ -225,7 +250,7 @@ The simplest test loop is to run `awaithumans dev`, hit `POST /api/tasks` with a
 
 For automated CI:
 
-1. Generate the expected signature in your test fixture using the same `PAYLOAD_KEY`.
+1. Generate the expected signature in your test fixture using the same `WEBHOOK_SECRET`.
 2. POST a synthetic body to your receiver with that signature.
 3. Assert your handler ran the right side effect.
 
@@ -233,11 +258,11 @@ This skips the awaithumans server entirely — your test exercises just the veri
 
 ## Common gotchas
 
-- **`PAYLOAD_KEY` mismatch.** Both processes must use the same value. The HMAC derivation depends on it; without symmetry, signatures never verify.
+- **Secret mismatch.** The server and receiver must use the same `WEBHOOK_SECRET` (or, on the legacy path, the same `PAYLOAD_KEY`). Run `awaithumans doctor` on the server to see which one it signs with.
 - **Body parsing before verification.** Some frameworks (Express with `express.json()`, FastAPI's auto-JSON) consume the raw body and discard it. Read the raw bytes BEFORE the body-parser fires, then verify, then parse JSON.
 - **Sub-10s receiver budget violated.** A receiver that stalls 30+ seconds gets timed out and retried — your handler may run multiple times. Acknowledge fast; defer work.
 - **Localhost callbacks from a remote server.** If awaithumans runs on prod and your receiver is on `localhost`, the POST never lands. Use ngrok for dev, a real public URL for prod.
-- **Mixing the signing key with `PAYLOAD_KEY` directly.** They're different — `PAYLOAD_KEY` is the root, the signing key is HKDF-derived. Use the helpers; don't try to HMAC with `PAYLOAD_KEY` itself.
+- **HMAC-ing with the secret directly.** The signing key is HKDF-derived from `WEBHOOK_SECRET`. Use the helpers; don't HMAC with the raw secret.
 
 ## Where to next
 

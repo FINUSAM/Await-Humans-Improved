@@ -26,6 +26,8 @@ Prior to v0.1.3 the server would crash on boot with a pydantic `extra_forbidden`
 | `AWAITHUMANS_PAYLOAD_KEY` | 32-byte urlsafe-base64 string. Root encryption key for sessions + magic links + Slack OAuth tokens. NEVER rotate after first deploy. |
 | `AWAITHUMANS_ADMIN_API_TOKEN` | Bearer token your agent passes via `Authorization: Bearer ...`. Generate with `secrets.token_urlsafe(32)`. |
 | `AWAITHUMANS_PUBLIC_URL` | Public-facing URL (e.g. `https://reviews.acme.com`). Used for OAuth redirects, magic-link URLs, dashboard click-throughs. |
+| `AWAITHUMANS_WEBHOOK_SECRET` | 32-byte urlsafe-base64 string, **different from `PAYLOAD_KEY`**. Signs outbound webhooks; give this (not `PAYLOAD_KEY`) to callback receivers. Optional for backward compatibility — when unset the server signs with a `PAYLOAD_KEY`-derived key and warns at boot. See [Webhooks](/webhooks#rotating-the-webhook-secret). |
+| `AWAITHUMANS_WEBHOOK_SECRET_PREVIOUS` | Optional. The previous webhook secret, accepted on verify only during rotation. |
 
 In dev (`awaithumans dev`), the CLI auto-generates these for you and writes the values to `~/.awaithumans-dev.json`.
 

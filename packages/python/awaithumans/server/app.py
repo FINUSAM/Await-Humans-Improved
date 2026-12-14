@@ -37,6 +37,7 @@ from awaithumans.server.core.encryption import (
 from awaithumans.server.core.exceptions import exception_handlers
 from awaithumans.server.core.logging_config import setup_logging
 from awaithumans.server.core.middleware import RequestIDMiddleware
+from awaithumans.server.core.webhook_key_check import configure_webhook_signing
 from awaithumans.server.db.connection import close_db, init_db
 from awaithumans.server.routes import (
     auth,
@@ -378,6 +379,10 @@ def create_app(*, serve_dashboard: bool = True) -> FastAPI:
             "Generate one with: python -c 'import secrets; "
             "print(secrets.token_urlsafe(32))'"
         )
+
+    # Outbound webhooks get their own signing root so receivers never
+    # need PAYLOAD_KEY. Fails fast on a malformed / reused secret.
+    configure_webhook_signing()
 
     # CORS sanity check. Below we set `allow_credentials = (origins
     # != "*")`, which means the moment an operator narrows the origin

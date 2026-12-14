@@ -177,11 +177,11 @@ The `examples/temporal/` directory in the repo is runnable on a laptop in three 
 
 ## Cross-language
 
-The TypeScript adapter at `awaithumans/temporal` produces the same wire format. A Python workflow can have its callback handler resume from a TypeScript web server and vice versa — the HMAC derivation is identical (HKDF over PAYLOAD_KEY with the same salt + info bytes).
+The TypeScript adapter at `awaithumans/temporal` produces the same wire format. A Python workflow can have its callback handler resume from a TypeScript web server and vice versa — the HMAC derivation is identical (HKDF over `WEBHOOK_SECRET` with the same salt + info bytes).
 
 ## Common gotchas
 
-- **`AWAITHUMANS_PAYLOAD_KEY` mismatch** — the HMAC signing key derives from this. If the awaithumans server and the callback receiver have different keys, signatures never verify. Use the same value on both processes.
+- **`AWAITHUMANS_WEBHOOK_SECRET` mismatch** — the HMAC signing key derives from this. If the awaithumans server and the callback receiver have different values, signatures never verify. Use the same value on both processes (and never give the receiver `PAYLOAD_KEY`). Servers without `WEBHOOK_SECRET` set still sign from `PAYLOAD_KEY`; `awaithumans doctor` tells you which.
 - **`callback_url` not reachable** — the awaithumans server logs show `Webhook delivery failed task=… url=…: …`. Most often a tunnel/firewall issue.
 - **Duplicate idempotency key** — two `await_human()` calls in the same workflow with the same `(task, payload)` get the same key by default. Pass `idempotency_key=` explicitly to disambiguate. See [Idempotency](/concepts/idempotency).
 

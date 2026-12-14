@@ -198,6 +198,17 @@ VERIFIER_OUTPUT_SCHEMA_NAME = "verifier_verdict"
 WEBHOOK_HKDF_SALT = b"awaithumans-webhook-v1"
 WEBHOOK_HKDF_INFO = b"v1"
 
+# Env vars for the dedicated webhook-signing root. Webhook receivers run
+# outside the awaithumans server, so they must NOT hold PAYLOAD_KEY (which
+# also roots session cookies and at-rest encryption). When
+# WEBHOOK_SECRET is unset we fall back to PAYLOAD_KEY for backward
+# compatibility. `_PREVIOUS` is accepted on verify only, so receivers can
+# rotate without dropping in-flight retries (signatures are computed at
+# enqueue time and retried for up to WEBHOOK_RETRY_MAX_AGE_SECONDS).
+WEBHOOK_SECRET_ENV = "AWAITHUMANS_WEBHOOK_SECRET"
+WEBHOOK_SECRET_PREVIOUS_ENV = "AWAITHUMANS_WEBHOOK_SECRET_PREVIOUS"
+PAYLOAD_KEY_ENV = "AWAITHUMANS_PAYLOAD_KEY"
+
 # Header name carrying the body's HMAC signature. Format is
 # `sha256=<hex>` so receivers can future-proof for an algorithm
 # upgrade by inspecting the prefix.

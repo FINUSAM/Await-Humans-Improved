@@ -16,7 +16,7 @@ awaithumans is designed to be self-hostable on infrastructure you control. The s
 | Outbound webhooks | HMAC-SHA256 with `X-Awaithumans-Signature` | Temporal/LangGraph callbacks |
 | At-rest encryption | AES-256-GCM | Slack OAuth bot tokens |
 
-All HMAC keys are HKDF-derived from a single root `PAYLOAD_KEY`, with channel-scoped salts so the same key never signs two different primitives. Compromising one downstream key can't be lifted to another.
+Server-internal HMAC keys (sessions, magic links, handoff links) are HKDF-derived from `PAYLOAD_KEY`, with channel-scoped salts so the same key never signs two different primitives. Outbound webhooks are signed from a separate root, `WEBHOOK_SECRET`, because webhook receivers run outside the server: they must never hold `PAYLOAD_KEY`, or they could forge dashboard sessions.
 
 ## Authorization model
 
@@ -60,6 +60,7 @@ In-process means single-uvicorn-worker only; multi-replica deployments need a sh
 | Secret | Can rotate? | Cost |
 |---|---|---|
 | `PAYLOAD_KEY` | NEVER without coordinated downtime | Invalidates every session, magic link, and Slack OAuth row |
+| `WEBHOOK_SECRET` | Yes, without downtime | Set `WEBHOOK_SECRET_PREVIOUS` on receivers first; see [Webhooks](/webhooks#rotating-the-webhook-secret) |
 | `ADMIN_API_TOKEN` | Yes | All running agents must redeploy with the new value |
 | Slack bot token | Yes | Reinstall the app via Settings → Slack |
 | Resend / SMTP credentials | Yes | No data loss; new emails use new creds |

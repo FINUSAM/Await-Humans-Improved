@@ -468,17 +468,26 @@ export interface DispatchSignalOptions {
 	signatureHeader: string | null | undefined;
 
 	/**
-	 * The HMAC key used to verify the signature. Must match
-	 * AWAITHUMANS_PAYLOAD_KEY on the awaithumans server (which
-	 * derives the webhook key from it via HKDF). Most users read
-	 * this from `process.env.AWAITHUMANS_PAYLOAD_KEY`.
-	 *
-	 * Cross-language note: the Python server uses HKDF with salt
-	 * `b"awaithumans-webhook-v1"` and info `b"v1"` over PAYLOAD_KEY
-	 * to derive the actual signing key. To verify here, do the same
-	 * HKDF-SHA256 on the Node side; helpers below.
+	 * The awaithumans server's `AWAITHUMANS_WEBHOOK_SECRET`. Receivers
+	 * hold this instead of PAYLOAD_KEY, which also signs dashboard
+	 * sessions and must never leave the server. The server derives the
+	 * actual HMAC key with HKDF-SHA256 (salt `b"awaithumans-webhook-v1"`,
+	 * info `b"v1"`); we mirror that derivation below.
 	 */
-	payloadKey: string;
+	webhookSecret?: string;
+
+	/**
+	 * The previous webhook secret, accepted during rotation only.
+	 * Signatures are computed when a delivery is queued and retried for
+	 * up to 3 days, so keep this set until those retries have drained.
+	 */
+	previousWebhookSecret?: string;
+
+	/**
+	 * @deprecated Use `webhookSecret`. Only for servers that have not set
+	 * `AWAITHUMANS_WEBHOOK_SECRET` and still sign with PAYLOAD_KEY.
+	 */
+	payloadKey?: string;
 }
 
 /**
@@ -498,7 +507,7 @@ export async function dispatchSignal(
 	const ok = await verifySignature({
 		body: bodyBytes,
 		signatureHeader: options.signatureHeader,
-		payloadKey: options.payloadKey,
+		keys: options,
 	});
 	if (!ok) {
 		throw new Error("Invalid awaithumans webhook signature.");
@@ -523,19 +532,45 @@ export async function dispatchSignal(
 
 // ─── HMAC verification (matches the Python server's HKDF derivation) ─
 
+interface WebhookKeyOptions {
+	webhookSecret?: string;
+	previousWebhookSecret?: string;
+	payloadKey?: string;
+}
+
 interface VerifySignatureInput {
 	body: Uint8Array;
 	signatureHeader: string | null | undefined;
-	payloadKey: string;
+	keys: WebhookKeyOptions;
+}
+
+function candidateSecrets(keys: WebhookKeyOptions): string[] {
+	const current = keys.webhookSecret ?? keys.payloadKey;
+	if (!current) {
+		throw new Error(
+			"awaithumans webhook verification needs `webhookSecret` " +
+				"(the server's AWAITHUMANS_WEBHOOK_SECRET).",
+		);
+	}
+	return keys.previousWebhookSecret
+		? [current, keys.previousWebhookSecret]
+		: [current];
 }
 
 async function verifySignature(input: VerifySignatureInput): Promise<boolean> {
+	const secrets = candidateSecrets(input.keys);
 	if (!input.signatureHeader) return false;
-	const expected = await signBody(input.body, input.payloadKey);
 	const supplied = input.signatureHeader.startsWith("sha256=")
 		? input.signatureHeader
 		: `sha256=${input.signatureHeader}`;
-	return constantTimeEqual(expected, supplied);
+	// Check every candidate (no short-circuit) so timing doesn't reveal
+	// which secret matched.
+	let ok = false;
+	for (const secret of secrets) {
+		const expected = await signBody(input.body, secret);
+		ok = constantTimeEqual(expected, supplied) || ok;
+	}
+	return ok;
 }
 
 /**
@@ -545,9 +580,9 @@ async function verifySignature(input: VerifySignatureInput): Promise<boolean> {
  */
 export async function signBody(
 	body: Uint8Array,
-	payloadKey: string,
+	secret: string,
 ): Promise<string> {
-	const hkdfKey = await deriveHmacKey(payloadKey);
+	const hkdfKey = await deriveHmacKey(secret);
 	// Web Crypto's BufferSource type narrowed in recent TS releases —
 	// Uint8Array<ArrayBufferLike> isn't directly assignable. The cast
 	// below is safe (it's the right runtime shape) and matches what
@@ -567,7 +602,7 @@ export async function signBody(
 	return `sha256=${bytesToHex(new Uint8Array(sig))}`;
 }
 
-async function deriveHmacKey(payloadKey: string): Promise<Uint8Array> {
+async function deriveHmacKey(secret: string): Promise<Uint8Array> {
 	// Mirror the Python server's HKDF parameters exactly. Salt and
 	// info bytes are the source of truth for cross-language compat.
 	//
@@ -576,7 +611,7 @@ async function deriveHmacKey(payloadKey: string): Promise<Uint8Array> {
 	// We do the same here so a workflow signed in TS verifies on a
 	// Python receiver and vice versa.
 	const enc = new TextEncoder();
-	const rawIkm = base64UrlDecode(payloadKey);
+	const rawIkm = base64UrlDecode(secret);
 	const ikmRaw = await crypto.subtle.importKey(
 		"raw",
 		rawIkm as unknown as BufferSource,
