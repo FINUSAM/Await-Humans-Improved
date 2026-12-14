@@ -40,9 +40,11 @@ from awaithumans.server.core.middleware import RequestIDMiddleware
 from awaithumans.server.core.webhook_key_check import configure_webhook_signing
 from awaithumans.server.db.connection import close_db, init_db
 from awaithumans.server.routes import (
+    agent_keys,
     auth,
     email,
     health,
+    projects,
     setup,
     slack,
     stats,
@@ -450,6 +452,8 @@ def create_app(*, serve_dashboard: bool = True) -> FastAPI:
     app.include_router(slack.router, prefix="/api")
     app.include_router(email.router, prefix="/api")
     app.include_router(users.router, prefix="/api")
+    app.include_router(projects.router, prefix="/api")
+    app.include_router(agent_keys.router, prefix="/api")
     app.include_router(setup.router, prefix="/api")
     app.include_router(webhook_deliveries.router, prefix="/api")
     app.include_router(embed_routes.router)

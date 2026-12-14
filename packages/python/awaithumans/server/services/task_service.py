@@ -20,13 +20,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from awaithumans.server.db.models import AuditEntry, Task, TaskStatus, User
 from awaithumans.server.services.exceptions import (
     TaskAlreadyClaimedError,
+    TaskAlreadyExistsError,
     TaskAlreadyTerminalError,
     TaskNotFoundError,
 )
+from awaithumans.server.services.project_service import ensure_default_project
 from awaithumans.server.services.task_router import (
     derive_implicit_assignee,
     resolve_assign_to,
 )
+from awaithumans.server.services.task_scope import TaskScope, apply_scope
 from awaithumans.server.services.task_verifier import (
     VerifierOutcome,
     audit_action_for,
@@ -55,6 +58,8 @@ async def create_task(
     task_metadata: dict[str, str] | None = None,
     initial_response: dict | None = None,
     redact_response_after_submit: bool = False,
+    project_id: str | None = None,
+    created_by_agent_key_id: str | None = None,
 ) -> tuple[Task, bool]:
     """Create a new task, or return the existing one if idempotency key matches.
 
@@ -76,13 +81,19 @@ async def create_task(
     # resumable across agent restarts.
     existing = await _find_task_by_idempotency_key(session, idempotency_key)
     if existing is not None:
+        if project_id is not None and existing.project_id != project_id:
+            # Same key used from another project: don't leak that task.
+            raise TaskAlreadyExistsError(existing.id, idempotency_key)
         return existing, False
+
+    if project_id is None:
+        project_id = (await ensure_default_project(session)).id
 
     # Route: resolve assign_to -> a specific user (or None for unassigned).
     # The router bumps last_assigned_at on the picked user within this
     # session; committing the task and the bump together keeps Option C
     # fairness in step with task creation.
-    route = await resolve_assign_to(session, assign_to)
+    route = await resolve_assign_to(session, assign_to, project_id)
 
     # If the developer didn't pin an assignee but DID `notify=` a
     # specific person via Slack, treat that person as the assignee.
@@ -91,13 +102,15 @@ async def create_task(
     # dashboard's "Assigned to" stays empty AND the Slack auth
     # check rejects her submission. See `derive_implicit_assignee`.
     if route.user_id is None and route.email is None:
-        implicit = await derive_implicit_assignee(session, notify)
+        implicit = await derive_implicit_assignee(session, notify, project_id)
         if implicit.user_id is not None or implicit.email is not None:
             route = implicit
 
     # Create the task
     now = datetime.now(timezone.utc)
     new_task = Task(
+        project_id=project_id,
+        created_by_agent_key_id=created_by_agent_key_id,
         task=task,
         payload=payload,
         payload_schema=payload_schema,
@@ -169,12 +182,14 @@ async def list_tasks(
     terminal: bool = False,
     limit: int = 50,
     offset: int = 0,
+    scope: TaskScope | None = None,
+    project_id: str | None = None,
 ) -> list[Task]:
     """List tasks with optional filters.
 
-    `assigned_to_user_id` is the authoritative scope for non-operator
-    callers — it filters on the resolved directory user ID stamped at
-    routing time, which is stable across email changes and works for
+    `scope` is the caller's visibility (see core/task_auth.py) and is
+    always applied first. `assigned_to_user_id` narrows further — it
+    filters on the resolved directory user ID stamped at routing time, which is stable across email changes and works for
     Slack-only users (where `assigned_to_email` is null).
 
     `assigned_to_query` is a broad search the dashboard uses for the
@@ -199,6 +214,9 @@ async def list_tasks(
     "show only unassigned."
     """
     query = select(Task).order_by(Task.created_at.desc()).limit(limit).offset(offset)
+    query = apply_scope(query, scope)
+    if project_id is not None:
+        query = query.where(Task.project_id == project_id)
     if status is not None:
         query = query.where(Task.status == status)
     elif terminal:

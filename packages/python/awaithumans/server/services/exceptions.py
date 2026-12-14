@@ -105,9 +105,11 @@ class TaskAlreadyClaimedError(ServiceError):
 
 
 class AssigneeNotFoundError(ServiceError):
-    """`assign_to` named a specific directory user who doesn't exist or
-    is deactivated. Failing the create beats leaving the task
-    unassigned, where nobody is allowed to complete it."""
+    """`assign_to` named a user (by email or id) — or a list of emails —
+    with nobody among them who is an active member of the task's project
+    holding decide_cases. Failing the create beats leaving the task
+    unassigned, where nobody is allowed to complete it, and stops agents
+    routing cases to people outside their project."""
 
     status_code = 422
     error_code = "ASSIGNEE_NOT_FOUND"
@@ -116,8 +118,9 @@ class AssigneeNotFoundError(ServiceError):
     def __init__(self, target: str) -> None:
         self.target = target
         super().__init__(
-            f"assign_to names a user that doesn't exist or is deactivated ({target}). "
-            "Check the user exists and is active (Settings → Users), or route by role/pool."
+            f"assign_to names nobody who is an active member of this project with "
+            f"decide_cases ({target}). "
+            "Add them to the project as a reviewer, or route by role/pool."
         )
 
 
@@ -336,3 +339,91 @@ class ServiceKeyNotFoundError(ServiceError):
 
     def __init__(self) -> None:
         super().__init__("Service key not recognised or revoked.")
+
+
+# ─── Projects & access control ────────────────────────────────────────
+
+
+class ProjectNotFoundError(ServiceError):
+    status_code = 404
+    error_code = "PROJECT_NOT_FOUND"
+    docs_path = "project-not-found"
+
+    def __init__(self, ref: str) -> None:
+        self.ref = ref
+        super().__init__(f"Project '{ref}' not found.")
+
+
+class ProjectSlugTakenError(ServiceError):
+    status_code = 409
+    error_code = "PROJECT_SLUG_TAKEN"
+    docs_path = "project-slug-taken"
+
+    def __init__(self, slug: str) -> None:
+        self.slug = slug
+        super().__init__(f"A project with slug '{slug}' already exists.")
+
+
+class InvalidProjectError(ServiceError):
+    status_code = 422
+    error_code = "INVALID_PROJECT"
+    docs_path = "invalid-project"
+
+
+class ProjectArchivedError(ServiceError):
+    status_code = 409
+    error_code = "PROJECT_ARCHIVED"
+    docs_path = "project-archived"
+
+    def __init__(self, slug: str) -> None:
+        self.slug = slug
+        super().__init__(
+            f"Project '{slug}' is archived: it accepts no new cases, members or agent keys."
+        )
+
+
+class PermissionEscalationError(ServiceError):
+    """A member manager tried to grant or revoke a permission they don't
+    hold themselves (Jenkins matrix rule)."""
+
+    status_code = 403
+    error_code = "PERMISSION_ESCALATION"
+    docs_path = "permission-escalation"
+
+    def __init__(self, permissions: list[str]) -> None:
+        self.permissions = permissions
+        super().__init__(
+            "You can only grant or revoke permissions you hold yourself. "
+            f"Not held: {', '.join(permissions)}."
+        )
+
+
+class LastProjectManagerError(ServiceError):
+    status_code = 409
+    error_code = "LAST_PROJECT_MANAGER"
+    docs_path = "last-project-manager"
+
+    def __init__(self, project_slug: str) -> None:
+        self.project_slug = project_slug
+        super().__init__(
+            f"This would leave project '{project_slug}' with nobody who can manage "
+            "members. Grant manage_members to someone else first."
+        )
+
+
+class MembershipNotFoundError(ServiceError):
+    status_code = 404
+    error_code = "MEMBERSHIP_NOT_FOUND"
+    docs_path = "membership-not-found"
+
+    def __init__(self, project_slug: str, user_id: str) -> None:
+        super().__init__(f"User '{user_id}' is not a member of project '{project_slug}'.")
+
+
+class AgentKeyNotFoundError(ServiceError):
+    status_code = 404
+    error_code = "AGENT_KEY_NOT_FOUND"
+    docs_path = "agent-key-not-found"
+
+    def __init__(self, key_id: str) -> None:
+        super().__init__(f"Agent key '{key_id}' not found in this project.")

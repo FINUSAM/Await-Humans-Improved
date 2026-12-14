@@ -28,6 +28,7 @@ class UserCreateRequest(BaseModel):
     pool: str | None = None
 
     is_operator: bool = False
+    is_platform_auditor: bool = False
     # Set this only if the user is expected to log into the dashboard.
     # Leave null for Slack-only or email-only reviewers who never see
     # the dashboard directly.
@@ -56,6 +57,7 @@ class UserUpdateRequest(BaseModel):
     pool: str | None = None
 
     is_operator: bool | None = None
+    is_platform_auditor: bool | None = None
     password: str | None = Field(default=None, min_length=8)
     active: bool | None = None
 
@@ -76,6 +78,7 @@ class UserResponse(BaseModel):
     pool: str | None
 
     is_operator: bool
+    is_platform_auditor: bool = False
     has_password: bool  # surfaces "can this user log in?" without leaking the hash
 
     active: bool

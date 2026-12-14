@@ -26,10 +26,20 @@ def add_user(
         None, help="Slack user ID within that workspace (e.g. U01XYZ789)."
     ),
     display_name: str | None = typer.Option(None, help="Human-readable name."),
-    role: str | None = typer.Option(None, help="Routing role, e.g. 'kyc-reviewer'."),
-    access_level: str | None = typer.Option(None, help="Routing access level, e.g. 'senior'."),
-    pool: str | None = typer.Option(None, help="Routing pool, e.g. 'ops'."),
-    is_operator: bool = typer.Option(False, "--operator", help="Grant dashboard admin rights."),
+    role: str | None = typer.Option(
+        None, help="Legacy, not used for routing. Set routing labels per project membership."
+    ),
+    access_level: str | None = typer.Option(
+        None, help="Legacy, not used for routing. Set routing labels per project membership."
+    ),
+    pool: str | None = typer.Option(
+        None, help="Legacy, not used for routing. Set routing labels per project membership."
+    ),
+    is_operator: bool = typer.Option(
+        False,
+        "--operator",
+        help="Platform admin: manage projects and users. Grants no access to cases.",
+    ),
     password: str | None = typer.Option(
         None,
         help=(
@@ -69,6 +79,10 @@ def add_user(
                 raise typer.Exit(code=1) from exc
 
         typer.echo(f"Added user: {user.id}")
+        typer.echo(
+            "  Next: add them to a project (dashboard -> Projects -> Members) so they "
+            "can see or decide cases. Routing labels are set on that membership."
+        )
         if user.display_name:
             typer.echo(f"  Name:  {user.display_name}")
         if user.email:

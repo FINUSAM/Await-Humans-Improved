@@ -389,3 +389,29 @@ AWAITVERIFY_UPLOAD_TIMEOUT_SECONDS = 300
 # enough to keep the upload phase under a few seconds on a normal
 # fiber line, low enough that a 5 Mbps uplink doesn't time out.
 AWAITVERIFY_UPLOAD_CONCURRENCY = 8
+
+# ─── Projects & access control ───────────────────────────────────────────
+
+# Every install has one project that pre-project tasks, users and the
+# legacy ADMIN_API_TOKEN default to. Created by the projects migration
+# and lazily by `ensure_default_project` for test DBs built via
+# `metadata.create_all`.
+DEFAULT_PROJECT_SLUG = "default"
+DEFAULT_PROJECT_NAME = "Default"
+PROJECT_SLUG_MAX_LENGTH = 64
+PROJECT_NAME_MAX_LENGTH = 120
+# Lowercase letters, digits and single dashes; must start with a letter.
+PROJECT_SLUG_PATTERN = r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+
+# Project-scoped agent keys. Same shape as service keys: the raw value is
+# shown once, only its SHA-256 is stored, and the display prefix lets
+# operators recognise a key in logs without exposing it.
+AGENT_KEY_PREFIX = "ah_ak_"
+AGENT_KEY_RAW_BYTES = 24
+AGENT_KEY_DISPLAY_PREFIX_LENGTH = 12
+AGENT_KEY_MAX_NAME_LENGTH = 80
+# `last_used_at` is touched at most this often per key — agents long-poll
+# every second, and a write per poll would be pointless churn.
+AGENT_KEY_LAST_USED_TOUCH_SECONDS = 60
+MEMBER_CANDIDATE_SEARCH_LIMIT = 20
+ACCESS_LOG_PAGE_MAX = 200

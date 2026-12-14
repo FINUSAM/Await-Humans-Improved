@@ -4,10 +4,11 @@ These tests exercise `/api/tasks/*` routes through real HTTP, asserting
 the auth gates added in PR-sec-1:
 
   - admin bearer: full access (agent / ops scripts)
-  - operator session: full access
-  - non-operator session: scoped to their own assigned tasks; cannot
-    read or complete other people's tasks; cannot create / cancel /
-    audit anything
+  - project admin (here: the operator, granted explicitly): full access
+    to the project's cases. Being a platform admin alone grants nothing.
+  - reviewer (decide_cases only): scoped to their own assigned tasks;
+    cannot read or complete other people's tasks; cannot create /
+    cancel anything
 
 Without these gates, any logged-in user could enumerate every task,
 read full payloads + responses, complete tasks they were never
@@ -26,8 +27,10 @@ from fastapi.testclient import TestClient
 
 from awaithumans.server.app import create_app
 from awaithumans.server.core.config import settings
+from awaithumans.server.core.permissions import Preset
 from awaithumans.server.db.models import User
 from tests.auth.conftest import OPERATOR_EMAIL, OPERATOR_PASSWORD
+from tests.support.projects import grant
 
 REVIEWER_EMAIL = "reviewer@example.com"
 REVIEWER_PASSWORD = "reviewer-correct-horse-battery"
@@ -38,6 +41,8 @@ OTHER_USER_EMAIL = "other@example.com"
 def client(operator_user: User) -> Iterator[TestClient]:
     app = create_app(serve_dashboard=False)
     with TestClient(app) as c:
+        # Platform admins get no case access by default — grant it.
+        grant(operator_user.id, Preset.PROJECT_ADMIN)
         yield c
 
 
@@ -60,7 +65,9 @@ def reviewer_user(operator_user: User) -> User:
                 password=REVIEWER_PASSWORD,
             )
 
-    return asyncio.new_event_loop().run_until_complete(_seed())
+    user = asyncio.new_event_loop().run_until_complete(_seed())
+    grant(user.id, Preset.REVIEWER)
+    return user
 
 
 @pytest.fixture
@@ -80,7 +87,9 @@ def other_user(operator_user: User) -> User:
                 is_operator=False,
             )
 
-    return asyncio.new_event_loop().run_until_complete(_seed())
+    user = asyncio.new_event_loop().run_until_complete(_seed())
+    grant(user.id, Preset.REVIEWER)
+    return user
 
 
 def _admin_headers() -> dict[str, str]:
@@ -193,8 +202,10 @@ def test_list_scoped_to_assignee_for_non_operator(
     assert _theirs not in ids
 
 
-def test_list_unscoped_for_operator(client: TestClient, reviewer_user: User) -> None:
-    """Operators see every task regardless of assignee."""
+def test_list_unscoped_for_project_admin(
+    client: TestClient, reviewer_user: User, other_user: User
+) -> None:
+    """Members with view_cases see every task in the project."""
     a = _make_task(client, assigned_to_email=REVIEWER_EMAIL, idempotency_key="a")
     b = _make_task(client, assigned_to_email=OTHER_USER_EMAIL, idempotency_key="b")
     _login(client, "operator@example.com", OPERATOR_PASSWORD)
@@ -223,7 +234,9 @@ def test_list_assigned_to_filter_ignored_for_non_operator(
 # ─── Get / complete enforce assignee match for non-operators ─────────────
 
 
-def test_get_other_users_task_403_for_non_operator(client: TestClient, reviewer_user: User) -> None:
+def test_get_other_users_task_403_for_non_operator(
+    client: TestClient, reviewer_user: User, other_user: User
+) -> None:
     """Direct ID lookup must also gate — the reviewer might know a
     task ID from a stale Slack message."""
     task_id = _make_task(client, assigned_to_email=OTHER_USER_EMAIL, idempotency_key="g")
@@ -241,7 +254,7 @@ def test_get_own_task_succeeds_for_assignee(client: TestClient, reviewer_user: U
 
 
 def test_complete_other_users_task_403_for_non_operator(
-    client: TestClient, reviewer_user: User
+    client: TestClient, reviewer_user: User, other_user: User
 ) -> None:
     """The most consequential gate: a non-operator must NOT complete a
     task assigned to someone else, even with a known task_id."""
@@ -281,11 +294,20 @@ def test_claim_assigns_unassigned_task_to_caller(client: TestClient, operator_us
     assert body["assigned_to_user_id"] == operator_user.id
 
 
-def test_claim_blocked_for_non_operator(client: TestClient, reviewer_user: User) -> None:
-    """Claim is operator-or-admin (mirror of cancel/audit). A
-    non-operator reviewer must not be able to claim broadcast tasks
-    out from under operators — claim is an operator action."""
+def test_claim_allowed_for_reviewer_with_decide(client: TestClient, reviewer_user: User) -> None:
+    """Claim needs decide_cases in the task's project — reviewers can
+    pick up broadcast work in projects they belong to."""
     task_id = _make_task(client, idempotency_key="claim-2")
+    _login(client, REVIEWER_EMAIL, REVIEWER_PASSWORD)
+    resp = client.post(f"/api/tasks/{task_id}/claim")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["assigned_to_user_id"] == reviewer_user.id
+
+
+def test_claim_blocked_for_viewer_without_decide(client: TestClient, reviewer_user: User) -> None:
+    """View-only members can't claim — claiming is a step toward deciding."""
+    grant(reviewer_user.id, Preset.VIEWER)
+    task_id = _make_task(client, idempotency_key="claim-2b")
     _login(client, REVIEWER_EMAIL, REVIEWER_PASSWORD)
     resp = client.post(f"/api/tasks/{task_id}/claim")
     assert resp.status_code == 403
@@ -299,7 +321,7 @@ def test_claim_with_admin_bearer_400(client: TestClient) -> None:
     task_id = _make_task(client, idempotency_key="claim-3")
     resp = client.post(f"/api/tasks/{task_id}/claim", headers=_admin_headers())
     assert resp.status_code == 400
-    assert "operator" in resp.json()["detail"].lower()
+    assert "logged-in user" in resp.json()["detail"].lower()
 
 
 def test_claim_already_assigned_returns_409(
@@ -361,9 +383,9 @@ def test_list_unassigned_true_returns_only_unassigned(
 
 
 def test_list_unassigned_ignored_for_non_operator(client: TestClient, reviewer_user: User) -> None:
-    """A non-operator passing `?unassigned=true` would otherwise widen
-    their visibility past their own assigned tasks. The route must
-    drop the flag for non-operators (server-side scoping wins)."""
+    """A reviewer passing `?unassigned=true` must not widen their
+    visibility past their own assigned tasks. Client filters only narrow
+    the server-side scope, so the unassigned broadcast stays hidden."""
     _make_task(client, idempotency_key="filter-3")  # unassigned
     own = _make_task(
         client,
@@ -376,9 +398,10 @@ def test_list_unassigned_ignored_for_non_operator(client: TestClient, reviewer_u
     assert resp.status_code == 200
     rows = resp.json()
     ids = {r["id"] for r in rows}
-    # The reviewer should see only their own task — the unassigned
-    # broadcast does not leak into their queue.
-    assert ids == {own}
+    # The unassigned broadcast does not leak into their view; their own
+    # (assigned) task is filtered out by the flag they asked for.
+    assert ids == set()
+    assert own not in ids
 
 
 # ─── List filter: ?assigned_to=X (broad search across user fields) ─────

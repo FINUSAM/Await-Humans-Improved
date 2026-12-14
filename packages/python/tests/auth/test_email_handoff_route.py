@@ -21,8 +21,10 @@ from sqlalchemy import select
 
 from awaithumans.server.app import create_app
 from awaithumans.server.core.email_handoff import sign_handoff
+from awaithumans.server.core.permissions import Preset
 from awaithumans.server.db.models import User
 from awaithumans.utils.constants import DASHBOARD_SESSION_COOKIE_NAME
+from tests.support.projects import grant
 
 
 @pytest.fixture
@@ -239,27 +241,11 @@ def test_missing_signature_rejected(client: TestClient) -> None:
 # ─── Handoff-claim path ──────────────────────────────────────────────
 
 
-def test_handoff_claims_unassigned_task_for_recipient(
-    client: TestClient,
-) -> None:
-    """An auto-provisioned reviewer who clicks the handoff URL must
-    be able to actually READ the task they were sent. Without
-    handoff-claim, the recipient lands signed-in but with no perms
-    (not operator, not assignee → 403 from `require_task_read`).
-
-    The fix: when the task has no assignee yet, the handoff route
-    sets `assigned_to_user_id` to the recipient. Same intent the
-    Slack DM flow encodes via implicit-assignee derivation at
-    create time."""
+def _make_unassigned_task(idempotency_key: str) -> str:
     from awaithumans.server.db.connection import get_async_session_factory
-    from awaithumans.server.services.task_service import (
-        create_task,
-        get_task,
-    )
+    from awaithumans.server.services.task_service import create_task
 
-    new_email = "claim-recipient@example.com"
-
-    async def _make_task() -> str:
+    async def _go() -> str:
         factory = get_async_session_factory()
         async with factory() as session:
             task, _ = await create_task(
@@ -269,31 +255,84 @@ def test_handoff_claims_unassigned_task_for_recipient(
                 payload_schema={},
                 response_schema={},
                 timeout_seconds=3600,
-                idempotency_key="claim-test-1",
+                idempotency_key=idempotency_key,
             )
             return task.id
 
-    task_id = asyncio.new_event_loop().run_until_complete(_make_task())
+    return asyncio.new_event_loop().run_until_complete(_go())
 
-    exp = _far_future()
-    sig = sign_handoff(recipient=new_email, task_id=task_id, exp_unix=exp)
 
-    resp = client.get(
-        "/api/auth/email-handoff",
-        params={"to": new_email, "t": task_id, "e": exp, "s": sig},
-    )
-    assert resp.status_code == 303
+def _read_assignee(task_id: str) -> tuple[str | None, str | None]:
+    from awaithumans.server.db.connection import get_async_session_factory
+    from awaithumans.server.services.task_service import get_task
 
-    # Task is now assigned to the auto-provisioned reviewer.
-    async def _read() -> tuple[str | None, str | None]:
+    async def _go() -> tuple[str | None, str | None]:
         factory = get_async_session_factory()
         async with factory() as session:
             task = await get_task(session, task_id)
             return task.assigned_to_user_id, task.assigned_to_email
 
-    user_id, email = asyncio.new_event_loop().run_until_complete(_read())
-    assert email == new_email
-    assert user_id is not None  # the just-provisioned user
+    return asyncio.new_event_loop().run_until_complete(_go())
+
+
+def test_handoff_claims_unassigned_task_for_member_recipient(
+    client: TestClient,
+) -> None:
+    """A recipient who is a decide_cases member of the task's project
+    and clicks the handoff URL must be able to actually READ the task
+    they were sent. When the task has no assignee yet, the handoff
+    route sets `assigned_to_user_id` to the recipient. Same intent the
+    Slack DM flow encodes via implicit-assignee derivation at create
+    time."""
+    from awaithumans.server.db.connection import get_async_session_factory
+    from awaithumans.server.services.user_service import create_user
+
+    member_email = "claim-recipient@example.com"
+
+    async def _seed_member() -> str:
+        factory = get_async_session_factory()
+        async with factory() as session:
+            user = await create_user(session, email=member_email, display_name="Recipient")
+            return user.id
+
+    member_id = asyncio.new_event_loop().run_until_complete(_seed_member())
+    grant(member_id, Preset.REVIEWER)
+    task_id = _make_unassigned_task("claim-test-1")
+
+    exp = _far_future()
+    sig = sign_handoff(recipient=member_email, task_id=task_id, exp_unix=exp)
+    resp = client.get(
+        "/api/auth/email-handoff",
+        params={"to": member_email, "t": task_id, "e": exp, "s": sig},
+    )
+    assert resp.status_code == 303
+
+    user_id, email = _read_assignee(task_id)
+    assert email == member_email
+    assert user_id == member_id
+
+
+def test_handoff_does_not_claim_for_non_member_recipient(
+    client: TestClient,
+) -> None:
+    """An auto-provisioned recipient isn't a member of any project, so
+    the email link signs them in but must NOT hand them the case — being
+    emailed is not a way into a project. The task stays unassigned for
+    a project member to claim."""
+    new_email = "unknown-recipient@example.com"
+    task_id = _make_unassigned_task("claim-test-1b")
+
+    exp = _far_future()
+    sig = sign_handoff(recipient=new_email, task_id=task_id, exp_unix=exp)
+    resp = client.get(
+        "/api/auth/email-handoff",
+        params={"to": new_email, "t": task_id, "e": exp, "s": sig},
+    )
+    assert resp.status_code == 303  # session still minted
+
+    user_id, email = _read_assignee(task_id)
+    assert user_id is None
+    assert email is None
 
 
 def test_handoff_does_not_steal_existing_assignee(client: TestClient, operator_user: User) -> None:
@@ -307,6 +346,9 @@ def test_handoff_does_not_steal_existing_assignee(client: TestClient, operator_u
         create_task,
         get_task,
     )
+
+    # The pre-assigned operator must be an eligible member to be routed.
+    grant(operator_user.id, Preset.REVIEWER)
 
     async def _make_assigned_task() -> str:
         factory = get_async_session_factory()

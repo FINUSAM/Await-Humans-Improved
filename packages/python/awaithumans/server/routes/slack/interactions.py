@@ -46,12 +46,15 @@ from awaithumans.server.channels.slack.post_completion import (
 )
 from awaithumans.server.channels.slack.signing import verify_signature
 from awaithumans.server.core.config import settings
+from awaithumans.server.core.permissions import Permission
 from awaithumans.server.db.connection import get_session
 from awaithumans.server.db.models import Task
 from awaithumans.server.services.exceptions import (
     TaskAlreadyClaimedError,
     TaskAlreadyTerminalError,
 )
+from awaithumans.server.services.membership_service import permissions_for
+from awaithumans.server.services.task_router_eligibility import is_eligible
 from awaithumans.server.services.task_service import (
     claim_task,
     complete_task,
@@ -298,15 +301,23 @@ async def _slack_user_can_act_on_task(
     if directory_user is None:
         return False, error_text or "Authorisation check failed."
 
-    if directory_user.is_operator:
-        return True, ""
-    if task.assigned_to_user_id == directory_user.id:
+    # Same rule as the dashboard (core/task_auth.require_task_complete):
+    # decide_cases in the task's project AND (assignee or view_cases).
+    # The platform-admin flag grants nothing here.
+    perms = (
+        await permissions_for(session, project_id=task.project_id, user_id=directory_user.id)
+        if task.project_id
+        else frozenset()
+    )
+    if Permission.DECIDE_CASES in perms and (
+        task.assigned_to_user_id == directory_user.id or Permission.VIEW_CASES in perms
+    ):
         return True, ""
 
     return False, (
-        "This task isn't assigned to you. Operators can review any "
-        "task from the dashboard; reviewers can only act on the "
-        "tasks routed to them."
+        "You can't act on this task. Decisions need the decide_cases "
+        "permission in the task's project, and the task must be assigned "
+        "to you."
     )
 
 
@@ -407,6 +418,21 @@ async def _handle_claim(
             user_id=slack_user_id,
             response_url=response_url,
             text=error_text or "Authorisation check failed.",
+        )
+        return
+
+    target = await session.get(Task, task_id)
+    if (
+        target is None
+        or target.project_id is None
+        or not await is_eligible(session, project_id=target.project_id, user=directory_user)
+    ):
+        await _ephemeral_reply(
+            client=client,
+            channel=channel,
+            user_id=slack_user_id,
+            response_url=response_url,
+            text="You need the decide_cases permission in this task's project to claim it.",
         )
         return
 

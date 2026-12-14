@@ -49,7 +49,13 @@ class User(SQLModel, table=True):
     pool: str | None = Field(default=None)
 
     # ── Auth ─────────────────────────────────────────────────────────
+    # Platform admin: manages projects and the user directory. Grants NO
+    # access to any project's cases — that needs explicit project
+    # permissions (see server/core/permissions.py).
     is_operator: bool = Field(default=False)
+    # Read-only access to every project's cases and decision trails, for
+    # compliance / internal audit. Can't decide, cancel or manage anything.
+    is_platform_auditor: bool = Field(default=False)
     password_hash: str | None = Field(default=None)
 
     # ── State ────────────────────────────────────────────────────────

@@ -58,6 +58,16 @@ _ALREADY_TZ_AWARE_IN_MIGRATION: frozenset[tuple[str, str]] = frozenset(
         ("service_api_keys", "created_at"),
         ("service_api_keys", "last_used_at"),
         ("service_api_keys", "revoked_at"),
+        # 20261214_1200 (projects + access control) — tz-aware from the start.
+        ("projects", "created_at"),
+        ("projects", "updated_at"),
+        ("projects", "archived_at"),
+        ("project_memberships", "created_at"),
+        ("project_memberships", "updated_at"),
+        ("agent_keys", "created_at"),
+        ("agent_keys", "last_used_at"),
+        ("agent_keys", "revoked_at"),
+        ("access_log_entries", "created_at"),
         ("tasks", "response_redacted_at"),
     }
 )

@@ -184,7 +184,8 @@ def build_notification_email(
     `handoff_exp_unix` (when provided) signs the "Review in dashboard"
     URL so the recipient lands authenticated even if they don't have
     a dashboard password yet — the endpoint auto-provisions a
-    reviewer on first click. Pass `task.timeout_at` so the link
+    user on first click (with no project access until a project
+    admin adds them). Pass `task.timeout_at` so the link
     expires when the task does. None falls back to the unsigned
     URL (existing behavior — recipients with no session bounce to
     /login).

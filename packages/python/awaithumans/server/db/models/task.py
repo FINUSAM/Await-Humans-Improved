@@ -43,6 +43,14 @@ class Task(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     idempotency_key: str = Field(index=True)
 
+    # Isolation boundary. Every task belongs to exactly one project; who
+    # can see, decide or cancel it is resolved against that project's
+    # permission grants. Nullable only at the DB layer for the migration.
+    project_id: str | None = Field(default=None, foreign_key="projects.id", index=True)
+    # The agent key that created the task (null for the legacy admin
+    # token). Agent keys may only read / poll / cancel their own tasks.
+    created_by_agent_key_id: str | None = Field(default=None, index=True)
+
     # Task description
     task: str = Field(description="Human-readable task description.")
     payload: dict[str, Any] = Field(sa_column=Column(JSON), default_factory=dict)

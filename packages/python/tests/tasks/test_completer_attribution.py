@@ -110,9 +110,11 @@ def test_slack_only_completer_renders_display_name(
         "response_schema": {"type": "object"},
         "timeout_seconds": 900,
         "idempotency_key": "slack-only-completer",
-        "assign_to": {"email": REVIEWER_EMAIL},  # any active user
+        # Unassigned: completion is stamped via the service below, so the
+        # assignee is irrelevant (routing now only targets project members).
     }
     create = client.post("/api/tasks", json=body, headers=_admin_headers())
+    assert create.status_code == 201, create.text
     task_id = create.json()["id"]
 
     async def _complete() -> None:

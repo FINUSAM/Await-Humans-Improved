@@ -41,6 +41,7 @@ from awaithumans.server.app import create_app
 from awaithumans.server.channels.slack import client as client_module
 from awaithumans.server.core import encryption
 from awaithumans.server.core.config import settings
+from awaithumans.server.core.permissions import Preset
 from awaithumans.server.db.connection import get_session
 from awaithumans.server.db.models import (  # noqa: F401 — register models
     AuditEntry,
@@ -52,6 +53,7 @@ from awaithumans.server.db.models import (  # noqa: F401 — register models
 )
 from awaithumans.server.services.task_service import create_task, get_task
 from awaithumans.utils.constants import SLACK_ACTION_OPEN_REVIEW
+from tests.support.projects import grant_async
 
 SIGNING_SECRET = "test-signing-secret"
 
@@ -226,10 +228,12 @@ async def _seed_user(
     slack_team_id: str,
     slack_user_id: str,
     is_operator: bool = False,
+    preset: Preset | None = None,
 ) -> str:
     """Insert a directory user with a Slack identity. Required so the
     interactivity routes can resolve a Slack user to a directory user
-    and authorise them against the task."""
+    and authorise them against the task. `preset` → membership in the
+    default project (None → not a member)."""
     override = client._transport.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
     async for s in override():
         user = User(
@@ -242,6 +246,8 @@ async def _seed_user(
         s.add(user)
         await s.commit()
         await s.refresh(user)
+        if preset is not None:
+            await grant_async(s, user.id, preset)
         return user.id
     raise RuntimeError("session override did not yield")
 
@@ -323,15 +329,16 @@ async def test_block_actions_opens_modal(
     slack_ctx: tuple[AsyncClient, FakeSlackClient],
 ) -> None:
     client, fake = slack_ctx
-    # Seed an operator — their Slack identity must be resolvable to a
-    # directory user before the route will open the modal. Operators
-    # can act on any task; non-operators only on their own.
+    # Seed a project lead — their Slack identity must be resolvable to a
+    # directory user before the route will open the modal. Members with
+    # decide_cases + view_cases can act on any task in the project;
+    # decide-only reviewers only on their own.
     await _seed_user(
         client,
         email="ops@acme.com",
         slack_team_id="T_ACME",
         slack_user_id="U_ALICE",
-        is_operator=True,
+        preset=Preset.LEAD,
     )
     task_id = await _seed_task(client, form_definition=_switch_form())
 
@@ -406,15 +413,15 @@ async def test_view_submission_completes_task(
     slack_ctx: tuple[AsyncClient, FakeSlackClient],
 ) -> None:
     client, _ = slack_ctx
-    # Seed an operator with a Slack identity — they're authorised to
-    # complete any task, and the directory email becomes the audited
-    # `completed_by_email` (NOT the trusted-from-Slack username).
+    # Seed a project lead with a Slack identity — they're authorised to
+    # complete any task in the project, and the directory email becomes
+    # the audited `completed_by_email` (NOT the trusted-from-Slack username).
     await _seed_user(
         client,
         email="alice@acme.com",
         slack_team_id="T_ACME",
         slack_user_id="U_ALICE",
-        is_operator=True,
+        preset=Preset.LEAD,
     )
     task_id = await _seed_task(client, form_definition=_switch_form())
 
@@ -465,14 +472,14 @@ async def test_block_actions_blocked_for_non_assignee_non_operator(
     take a task. Without this gate, anyone in a shared channel who
     saw the message could submit on behalf of the actual assignee."""
     client, fake = slack_ctx
-    # Bob exists in the directory but is not an operator and is not
-    # the task's assignee.
+    # Bob is a decide-only reviewer in the project but is not the
+    # task's assignee (and can't see the project's other cases).
     await _seed_user(
         client,
         email="bob@acme.com",
         slack_team_id="T_ACME",
         slack_user_id="U_BOB",
-        is_operator=False,
+        preset=Preset.REVIEWER,
     )
     task_id = await _seed_task(client, form_definition=_switch_form())
 
@@ -507,7 +514,7 @@ async def test_view_submission_blocked_for_non_assignee_non_operator(
         email="bob@acme.com",
         slack_team_id="T_ACME",
         slack_user_id="U_BOB",
-        is_operator=False,
+        preset=Preset.REVIEWER,
     )
     task_id = await _seed_task(client, form_definition=_switch_form())
 
@@ -571,3 +578,46 @@ async def test_unknown_payload_type_is_no_op(
     resp = await client.post("/api/channels/slack/interactions", content=body, headers=_sign(body))
     assert resp.status_code == 200
     assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_view_submission_blocked_for_platform_admin_without_membership(
+    slack_ctx: tuple[AsyncClient, FakeSlackClient],
+) -> None:
+    """The platform-admin flag grants no case access: an operator who
+    isn't a member of the task's project can't decide it from Slack."""
+    client, _ = slack_ctx
+    await _seed_user(
+        client,
+        email="admin@acme.com",
+        slack_team_id="T_ACME",
+        slack_user_id="U_ADMIN",
+        is_operator=True,
+    )
+    task_id = await _seed_task(client, form_definition=_switch_form())
+
+    payload = {
+        "type": "view_submission",
+        "team": {"id": "T_ACME"},
+        "user": {"id": "U_ADMIN"},
+        "view": {
+            "private_metadata": task_id,
+            "state": {
+                "values": {
+                    "awaithumans:approved": {
+                        "approved": {
+                            "type": "radio_buttons",
+                            "selected_option": {"value": "true"},
+                        },
+                    },
+                },
+            },
+        },
+    }
+    body = _form_body(payload)
+    resp = await client.post("/api/channels/slack/interactions", content=body, headers=_sign(body))
+    assert resp.status_code == 200
+    assert resp.json().get("response_action") == "errors"
+
+    updated = await _read_task(client, task_id)
+    assert updated.status != TaskStatus.COMPLETED

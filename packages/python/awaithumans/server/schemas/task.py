@@ -20,6 +20,10 @@ class CreateTaskRequest(BaseModel):
     form_definition: dict[str, Any] | None = None
     timeout_seconds: int = Field(ge=MIN_TIMEOUT_SECONDS, le=MAX_TIMEOUT_SECONDS)
     idempotency_key: str
+    # Project slug or id. Agent keys are bound to one project: omit this,
+    # or pass that same project. The legacy admin token may name any
+    # project; omitted → the default project.
+    project: str | None = None
     assign_to: dict[str, Any] | None = None
     notify: list[str] | None = None
     verifier_config: dict[str, Any] | None = None
@@ -76,6 +80,7 @@ class CompleteTaskRequest(BaseModel):
 
 class TaskResponse(BaseModel):
     id: str
+    project_id: str | None = None
     idempotency_key: str
     task: str
     payload: dict[str, Any] | None = None
