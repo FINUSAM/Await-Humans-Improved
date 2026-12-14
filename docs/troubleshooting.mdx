@@ -47,6 +47,12 @@ Slack broadcast claim race lost.
 
 **Fix:** Move on. The dashboard / DM tells you who won.
 
+### assignee-not-found
+
+`assign_to` named a specific directory user (`UserAssignment` / `{"user_id": ...}`) who doesn't exist or is deactivated. The task is **not** created — previously it was created unassigned and nobody could complete it.
+
+**Fix:** Check the user exists and is active in Settings → Users, reactivate them, or route by role/pool instead.
+
 ### user-not-found
 
 Lookup by email or ID returned nothing.

@@ -56,9 +56,23 @@ export function serializeAssignTo(assignTo: unknown): unknown | null {
 	if (assignTo == null) return null;
 	if (typeof assignTo === "string") return { email: assignTo };
 	if (Array.isArray(assignTo)) return { emails: assignTo };
-	if (typeof assignTo === "object") return assignTo;
+	if (typeof assignTo === "object") {
+		// The server reads snake_case keys. Passing camelCase through
+		// verbatim silently dropped `accessLevel` (routing by role only)
+		// and `userId` (task left unassigned).
+		const wire: Record<string, unknown> = {};
+		for (const [key, value] of Object.entries(assignTo)) {
+			wire[ASSIGN_TO_WIRE_KEYS[key] ?? key] = value;
+		}
+		return wire;
+	}
 	return { value: String(assignTo) };
 }
+
+const ASSIGN_TO_WIRE_KEYS: Record<string, string> = {
+	accessLevel: "access_level",
+	userId: "user_id",
+};
 
 // ─── Verifier translation ────────────────────────────────────────────
 

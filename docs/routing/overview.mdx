@@ -51,7 +51,8 @@ Operators who need a different fairness model (round-robin, weighted, on-call sc
 |---|---|
 | `None` (default) | Unassigned. Dashboard shows it under "Unclaimed"; channels broadcast (Slack channel `#approvals`, email default identity). |
 | `"email@..."` | Look up by email. Found? Stamp them. Not found? Stamp `assigned_to_email=...` (notifications still work; user gets created on first action). |
-| `["a@...", "b@..."]` | Same as email; the first email's user gets stamped if found. List form is mostly used by channels that broadcast (Slack `#channel`). |
+| `["a@...", "b@..."]` | Least-recently-assigned **active** directory user among the listed addresses. If none of them is in the directory, the first address is stamped literally (same as the single-email form). |
+| `UserAssignment(user_id="...")` / `{"userId": "..."}` | That exact directory user. Fails the create with `ASSIGNEE_NOT_FOUND` (422) if the user doesn't exist or is deactivated. |
 | `{"pool": "X"}` | Find users in pool X, pick least-recently-assigned. |
 | `{"role": "X"}` | Same with role. |
 | `{"role": "X", "access_level": "Y"}` | Filter by both. |

@@ -127,3 +127,53 @@ async def test_idempotency_key_dedups_before_routing(
 
     await session.refresh(a)
     assert a.last_assigned_at == ts_after_first
+
+
+# ─── Explicit user_id / email list through create_task ───────────────
+
+
+@pytest.mark.asyncio
+async def test_create_task_with_user_id(session: AsyncSession) -> None:
+    u = await create_user(session, email="alice@x.com")
+    task = await _create(session, idempotency_key="task-uid", assign_to={"user_id": u.id})
+    assert task.assigned_to_user_id == u.id
+    assert task.assigned_to_email == "alice@x.com"
+
+
+@pytest.mark.asyncio
+async def test_create_task_with_email_list(session: AsyncSession) -> None:
+    u = await create_user(session, email="bob@x.com")
+    task = await _create(
+        session,
+        idempotency_key="task-list",
+        assign_to={"emails": ["nobody@x.com", "bob@x.com"]},
+    )
+    assert task.assigned_to_user_id == u.id
+
+
+@pytest.mark.asyncio
+async def test_create_task_unknown_user_id_creates_nothing(session: AsyncSession) -> None:
+    from sqlalchemy import func, select
+
+    from awaithumans.server.db.models import Task
+    from awaithumans.server.services.exceptions import AssigneeNotFoundError
+
+    with pytest.raises(AssigneeNotFoundError):
+        await _create(session, idempotency_key="task-bad", assign_to={"user_id": "nope"})
+    await session.rollback()
+    count = (await session.execute(select(func.count()).select_from(Task))).scalar_one()
+    assert count == 0
+
+
+@pytest.mark.asyncio
+async def test_replay_survives_assignee_deactivation(session: AsyncSession) -> None:
+    """An agent resuming with the same idempotency key must get its
+    task back even if the assignee was deactivated in the meantime —
+    the lookup runs before routing."""
+    u = await create_user(session, email="leaver@x.com")
+    first = await _create(session, idempotency_key="task-resume", assign_to={"user_id": u.id})
+    u.active = False
+    await session.commit()
+
+    again = await _create(session, idempotency_key="task-resume", assign_to={"user_id": u.id})
+    assert again.id == first.id

@@ -104,6 +104,23 @@ class TaskAlreadyClaimedError(ServiceError):
         super().__init__(f"Task '{task_id}' was already claimed by another user.")
 
 
+class AssigneeNotFoundError(ServiceError):
+    """`assign_to` named a specific directory user who doesn't exist or
+    is deactivated. Failing the create beats leaving the task
+    unassigned, where nobody is allowed to complete it."""
+
+    status_code = 422
+    error_code = "ASSIGNEE_NOT_FOUND"
+    docs_path = "assignee-not-found"
+
+    def __init__(self, target: str) -> None:
+        self.target = target
+        super().__init__(
+            f"assign_to names a user that doesn't exist or is deactivated ({target}). "
+            "Check the user exists and is active (Settings → Users), or route by role/pool."
+        )
+
+
 class UserNoAddressError(ServiceError):
     """At least one delivery address (email or slack pair) must be set —
     a user with neither is unreachable and useless for routing."""

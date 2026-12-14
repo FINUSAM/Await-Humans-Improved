@@ -8,6 +8,13 @@ Three input shapes, resolved in priority order:
    explicit; we trust them even without a matching user row). The
    task still gets `assigned_to_email` set.
 
+   `assign_to = {"user_id": "..."}` — explicit directory user. Must
+   exist and be active, else `AssigneeNotFoundError` (422).
+
+   `assign_to = {"emails": [...]}` — candidate list. Least recently
+   assigned active directory user among them; first address
+   literally if none is in the directory.
+
 2. `assign_to = {"role": "...", "access_level": "...", "pool": "..."}`
    — filter attributes. Router queries active users matching the
    filters and picks the **least recently assigned** one. That user's
@@ -48,6 +55,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaithumans.server.db.models import User
+from awaithumans.server.services.exceptions import AssigneeNotFoundError
 
 logger = logging.getLogger("awaithumans.server.services.task_router")
 
@@ -92,6 +100,31 @@ async def resolve_assign_to(
             return RoutingResult(user_id=None, email=explicit_email)
         return _result_from_user(user)
 
+    # Explicit-user-id path (`UserAssignment`). Unlike an email, an ID
+    # can only come from our own directory, so an unknown or inactive
+    # ID is a caller bug — fail the create instead of leaving the task
+    # unassigned, where nobody would ever be allowed to complete it.
+    explicit_user_id = assign_to.get("user_id")
+    if explicit_user_id:
+        user = await session.get(User, explicit_user_id)
+        if user is None or not user.active:
+            raise AssigneeNotFoundError(f"user_id={explicit_user_id!r}")
+        return _result_from_user(user)
+
+    # Candidate-list path (`assign_to=["a@x", "b@x"]`). Pick the
+    # least-recently-assigned active directory user among the listed
+    # addresses. If none of them is in the directory, route to the
+    # first address literally — same trust model as the single-email
+    # path above.
+    candidate_emails = [e for e in assign_to.get("emails") or [] if e]
+    if candidate_emails:
+        picked = await _pick_least_recently_assigned(session, emails=candidate_emails)
+        if picked is None:
+            return RoutingResult(user_id=None, email=candidate_emails[0])
+        picked.last_assigned_at = datetime.now(timezone.utc)
+        session.add(picked)
+        return _result_from_user(picked)
+
     # Marketplace path — out of scope for v1, pass through so nothing
     # routes to a non-existent user.
     if "marketplace" in assign_to:
@@ -133,9 +166,10 @@ async def _get_by_email(session: AsyncSession, email: str) -> User | None:
 async def _pick_least_recently_assigned(
     session: AsyncSession,
     *,
-    role: str | None,
-    access_level: str | None,
-    pool: str | None,
+    role: str | None = None,
+    access_level: str | None = None,
+    pool: str | None = None,
+    emails: list[str] | None = None,
 ) -> User | None:
     """Pick the active user with the oldest `last_assigned_at`.
 
@@ -161,6 +195,8 @@ async def _pick_least_recently_assigned(
         stmt = stmt.where(User.access_level == access_level)
     if pool is not None:
         stmt = stmt.where(User.pool == pool)
+    if emails is not None:
+        stmt = stmt.where(User.email.in_(emails))  # type: ignore[union-attr]
 
     result = await session.execute(stmt)
     return result.scalar_one_or_none()
