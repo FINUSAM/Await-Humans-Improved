@@ -6,9 +6,19 @@
  */
 
 export type {
+	AccessLogEntry,
+	AgentKey,
 	AuditEntry,
 	CompleteTaskRequest,
+	CreatedAgentKey,
 	HealthResponse,
+	MemberCandidate,
+	Permission,
+	PermissionCatalog,
+	Preset,
+	Project,
+	ProjectAccess,
+	ProjectMember,
 	Task,
 	TaskStatus,
 } from "@/lib/types";
@@ -47,6 +57,22 @@ export {
 	type TaskStats,
 	type TaskStatsByDay,
 } from "./stats";
+export {
+	createAgentKey,
+	createProject,
+	fetchAccessLog,
+	fetchAgentKeys,
+	fetchMembers,
+	fetchPermissionCatalog,
+	fetchProject,
+	fetchProjects,
+	removeMember,
+	revokeAgentKey,
+	searchMemberCandidates,
+	setMember,
+	updateProject,
+	type SetMemberBody,
+} from "./projects";
 export { fetchSystemStatus, type SystemStatus } from "./status";
 export { cancelTask, claimTask, completeTask, deleteTask, fetchTask, fetchTasks } from "./tasks";
 export {

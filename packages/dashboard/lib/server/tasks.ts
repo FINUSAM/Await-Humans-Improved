@@ -6,6 +6,8 @@ import type { CompleteTaskRequest, Task, TaskStatus } from "@/lib/types";
 import { apiFetch } from "./client";
 
 export async function fetchTasks(params?: {
+	/** Project slug or id — only cases in that project. */
+	project?: string;
 	status?: TaskStatus;
 	assigned_to?: string;
 	unassigned?: boolean;
@@ -14,6 +16,7 @@ export async function fetchTasks(params?: {
 	offset?: number;
 }): Promise<Task[]> {
 	const searchParams = new URLSearchParams();
+	if (params?.project) searchParams.set("project", params.project);
 	if (params?.status) searchParams.set("status", params.status);
 	if (params?.assigned_to) searchParams.set("assigned_to", params.assigned_to);
 	if (params?.unassigned) searchParams.set("unassigned", "true");

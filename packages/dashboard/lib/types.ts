@@ -46,6 +46,8 @@ export interface Task {
 	 */
 	response_redacted_at: string | null;
 	status: TaskStatus;
+	/** The project this case belongs to — decides who can see / decide it. */
+	project_id: string;
 	assign_to: Record<string, unknown> | null;
 	assigned_to_email: string | null;
 	assigned_to_user_id: string | null;
@@ -102,4 +104,88 @@ export interface CompleteTaskRequest {
 export interface HealthResponse {
 	status: string;
 	version: string;
+}
+
+// ─── Projects & access control ───────────────────────────────────────
+
+/** Per-project permission — mirrors `core/permissions.py::Permission`. */
+export type Permission =
+	| "view_cases"
+	| "decide_cases"
+	| "reassign_cases"
+	| "cancel_cases"
+	| "view_audit"
+	| "manage_agents"
+	| "configure_project"
+	| "manage_members";
+
+export type Preset = "viewer" | "reviewer" | "lead" | "project_admin";
+
+export interface PermissionCatalog {
+	permissions: Permission[];
+	presets: Record<Preset, Permission[]>;
+}
+
+/** A project as seen by the current user, with their permissions there. */
+export interface ProjectAccess {
+	id: string;
+	slug: string;
+	name: string;
+	permissions: Permission[];
+}
+
+export interface Project {
+	id: string;
+	slug: string;
+	name: string;
+	description: string | null;
+	created_at: string;
+	archived_at: string | null;
+	my_permissions: Permission[];
+}
+
+export interface ProjectMember {
+	user_id: string;
+	email: string | null;
+	display_name: string | null;
+	active: boolean;
+	permissions: Permission[];
+	role: string | null;
+	access_level: string | null;
+	pool: string | null;
+}
+
+export interface MemberCandidate {
+	user_id: string;
+	email: string | null;
+	display_name: string | null;
+}
+
+export interface AgentKey {
+	id: string;
+	name: string;
+	key_prefix: string;
+	created_at: string;
+	last_used_at: string | null;
+	revoked_at: string | null;
+}
+
+/** Returned once at creation — `key` is never shown again. */
+export interface CreatedAgentKey extends AgentKey {
+	key: string;
+}
+
+export interface AccessLogEntry {
+	id: string;
+	action: string;
+	actor_kind: string;
+	actor_user_id: string | null;
+	target_user_id: string | null;
+	target_agent_key_id: string | null;
+	before: Record<string, unknown> | null;
+	after: Record<string, unknown> | null;
+	created_at: string;
+	/** Display names resolved by the server (null if the user/key is gone). */
+	actor_label: string | null;
+	target_label: string | null;
 }

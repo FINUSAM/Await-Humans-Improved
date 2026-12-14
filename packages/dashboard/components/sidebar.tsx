@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
 	Activity,
 	BarChart3,
+	FolderKanban,
 	ListChecks,
 	LogOut,
 	Settings as SettingsIcon,
@@ -15,6 +16,7 @@ import { APP_VERSION, DOCS_BASE_URL, GITHUB_URL } from "@/lib/constants";
 import { fetchMe, logout, type MeResponse } from "@/lib/server";
 import { cn } from "@/lib/utils";
 import { Wordmark } from "./logo";
+import { ProjectSwitcher } from "./projects/project-switcher";
 
 type NavItem = {
 	href: string;
@@ -28,6 +30,12 @@ const NAV: NavItem[] = [
 	{ href: "/", icon: ListChecks, label: "Tasks", activeWhenPrefix: ["/task"] },
 	{ href: "/audit", icon: Activity, label: "Audit Log" },
 	{ href: "/analytics", icon: BarChart3, label: "Analytics" },
+	{
+		href: "/projects",
+		icon: FolderKanban,
+		label: "Projects",
+		activeWhenPrefix: ["/project"],
+	},
 	{ href: "/settings", icon: SettingsIcon, label: "Settings" },
 ];
 
@@ -69,6 +77,8 @@ export function Sidebar() {
 				</Link>
 			</div>
 
+			<ProjectSwitcher />
+
 			{/* Nav */}
 			<nav className="flex-1 px-3 py-4 space-y-0.5">
 				{NAV.map((item) => {
@@ -102,7 +112,7 @@ export function Sidebar() {
 							{me.display_name || me.email || me.user_id}
 						</div>
 						<div className="text-[10px] text-white/35 truncate">
-							{me.is_operator ? "operator" : "user"}
+							{roleLabel(me)}
 							{me.email && me.display_name ? ` · ${me.email}` : null}
 						</div>
 					</div>
@@ -143,4 +153,10 @@ export function Sidebar() {
 			</div>
 		</aside>
 	);
+}
+
+function roleLabel(me: MeResponse): string {
+	if (me.is_operator) return "platform admin";
+	if (me.is_platform_auditor) return "platform auditor";
+	return "user";
 }

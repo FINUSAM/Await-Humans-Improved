@@ -7,6 +7,7 @@
  * calls.
  */
 
+import type { ProjectAccess } from "@/lib/types";
 import { apiFetch } from "./client";
 
 export interface MeResponse {
@@ -14,7 +15,12 @@ export interface MeResponse {
 	user_id: string | null;
 	email: string | null;
 	display_name: string | null;
+	/** Platform admin: manages projects and users. Grants no case access. */
 	is_operator: boolean;
+	/** Read-only oversight of every project. */
+	is_platform_auditor: boolean;
+	/** Projects the user belongs to, with their permissions in each. */
+	projects: ProjectAccess[];
 }
 
 export async function fetchMe(): Promise<MeResponse> {

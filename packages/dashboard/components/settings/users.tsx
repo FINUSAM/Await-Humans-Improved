@@ -49,7 +49,7 @@ export function UsersManagement() {
 		<SettingsSection
 			icon={UsersIcon}
 			title="Users"
-			description="People who receive tasks (email / Slack) or log into the dashboard. Operators can manage other users from here."
+			description="Everyone who can sign in or receive cases. What they can see and decide is set per project, on the Projects page."
 			action={
 				!showingForm && (
 					<button
@@ -99,7 +99,7 @@ export function UsersManagement() {
 				</div>
 			) : users.length === 0 && !showingForm ? (
 				<div className="px-5 py-6 text-center text-white/35 text-sm">
-					No users yet. Add your first to route tasks by role.
+					No users yet. Add people here, then give them access in a project.
 				</div>
 			) : (
 				<ul className="divide-y divide-white/5">
@@ -148,7 +148,6 @@ function UserRow({
 		.filter(Boolean)
 		.join(" · ");
 
-	const attrs = [u.role, u.access_level, u.pool].filter(Boolean) as string[];
 
 	return (
 		<li className="px-5 py-3 flex items-center justify-between gap-4">
@@ -157,7 +156,12 @@ function UserRow({
 					<div className="text-sm font-medium truncate">{primaryLabel}</div>
 					{u.is_operator && (
 						<Eyebrow size="micro" tone="brand" mono>
-							operator
+							platform admin
+						</Eyebrow>
+					)}
+					{u.is_platform_auditor && (
+						<Eyebrow size="micro" tone="brand" mono>
+							auditor
 						</Eyebrow>
 					)}
 					{!u.active && (
@@ -169,18 +173,6 @@ function UserRow({
 				<div className="text-white/40 text-xs truncate font-mono">
 					{addressLine || u.id}
 				</div>
-				{attrs.length > 0 && (
-					<div className="flex items-center gap-1.5 mt-1">
-						{attrs.map((a) => (
-							<span
-								key={a}
-								className="text-[10px] font-mono text-white/40 px-1.5 py-0.5 rounded bg-white/5"
-							>
-								{a}
-							</span>
-						))}
-					</div>
-				)}
 				{u.last_assigned_at && (
 					<div className="text-[10px] text-white/30 mt-1">
 						Last assigned {new Date(u.last_assigned_at).toLocaleString()}

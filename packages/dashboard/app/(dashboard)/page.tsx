@@ -18,6 +18,8 @@ import {
 	TASK_LIST_POLL_INTERVAL_MS,
 } from "@/lib/constants";
 import { ErrorBanner } from "@/components/error-banner";
+import { decidesAnywhere, projectName, seesAnyCases } from "@/lib/permissions";
+import { useSelectedProject } from "@/lib/use-selected-project";
 import {
 	TaskFilterBar,
 	type StatusOption,
@@ -111,6 +113,8 @@ function TaskQueuePageInner() {
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const [me, setMe] = useState<MeResponse | null>(null);
+	// Sidebar switcher — "" = every project the user can see.
+	const [selectedProject] = useSelectedProject();
 
 	const updateFilters = useCallback(
 		(patch: Partial<FilterState>) => {
@@ -147,6 +151,7 @@ function TaskQueuePageInner() {
 			} else if (filters.assignedTo) {
 				params.assigned_to = filters.assignedTo;
 			}
+			if (selectedProject) params.project = selectedProject;
 			const data = await fetchTasks(params);
 			setTasks(data);
 		} catch (err) {
@@ -154,7 +159,7 @@ function TaskQueuePageInner() {
 		} finally {
 			setLoading(false);
 		}
-	}, [filters, me?.email]);
+	}, [filters, me?.email, selectedProject]);
 
 	// Fetch /me once; needed for "Mine only" → assigned_to=me.email.
 	useEffect(() => {
@@ -203,7 +208,7 @@ function TaskQueuePageInner() {
 					mine: filters.mine,
 				}}
 				onChange={updateFilters}
-				isOperator={!!me?.is_operator}
+				isOperator={decidesAnywhere(me)}
 				statusOptions={STATUS_OPTIONS}
 			/>
 
@@ -211,6 +216,12 @@ function TaskQueuePageInner() {
 
 			{loading ? (
 				<TerminalSpinner label="awaiting tasks" size="md" />
+			) : tasks.length === 0 && me?.authenticated && !seesAnyCases(me) ? (
+				<div className="border border-white/10 rounded-lg p-8 text-center text-white/50 text-sm">
+					{me.is_operator
+						? "As a platform admin you manage projects and people, but cases are only visible to project members. Add yourself to a project to see its cases."
+						: "You don't have access to any project's cases yet. Ask a project admin to add you."}
+				</div>
 			) : tasks.length === 0 ? (
 				<ShellEmptyState
 					heading="await_human — waiting for your first task"
@@ -306,6 +317,11 @@ main();`,
 								>
 									<td className="px-4 py-3">
 										<div className="font-medium text-sm">{task.task}</div>
+										{!selectedProject && projectName(me, task.project_id) && (
+											<span className="text-[10px] font-mono text-white/40 px-1.5 py-0.5 rounded bg-white/5 mt-1 inline-block">
+												{projectName(me, task.project_id)}
+											</span>
+										)}
 										<div className="text-white/30 text-xs font-mono mt-0.5">
 											{task.id.slice(0, TASK_ID_TRUNCATE_LENGTH)}...
 										</div>

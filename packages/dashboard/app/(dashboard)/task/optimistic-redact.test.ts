@@ -33,6 +33,7 @@ function baseTask(overrides: Partial<Task> = {}): Task {
 		id: "t-1",
 		idempotency_key: "k-1",
 		task: "Verify invoice",
+		project_id: "p-1",
 		payload: null,
 		payload_schema: {},
 		response_schema: {},

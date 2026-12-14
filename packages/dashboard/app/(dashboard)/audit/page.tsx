@@ -10,6 +10,8 @@ import {
 	type TaskStatus,
 } from "@/lib/server";
 import { completedByLabel, formatRelativeTime } from "@/lib/utils";
+import { decidesAnywhere } from "@/lib/permissions";
+import { useSelectedProject } from "@/lib/use-selected-project";
 import {
 	TASK_ID_TRUNCATE_LENGTH,
 	TASK_LIST_DEFAULT_PAGE_SIZE,
@@ -100,6 +102,8 @@ function AuditLogPageInner() {
 	const [tasks, setTasks] = useState<Task[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [me, setMe] = useState<MeResponse | null>(null);
+	// Sidebar switcher — "" = every project the user can see.
+	const [selectedProject] = useSelectedProject();
 
 	const updateFilters = useCallback(
 		(patch: Partial<FilterState>) => {
@@ -128,12 +132,13 @@ function AuditLogPageInner() {
 			if (filters.status !== "all") params.status = filters.status;
 			if (filters.mine && me?.email) params.assigned_to = me.email;
 			else if (filters.assignedTo) params.assigned_to = filters.assignedTo;
+			if (selectedProject) params.project = selectedProject;
 			const data = await fetchTasks(params);
 			setTasks(data);
 		} finally {
 			setLoading(false);
 		}
-	}, [filters, me?.email]);
+	}, [filters, me?.email, selectedProject]);
 
 	useEffect(() => {
 		fetchMe().then(setMe).catch(() => setMe(null));
@@ -168,7 +173,7 @@ function AuditLogPageInner() {
 					mine: filters.mine,
 				}}
 				onChange={updateFilters}
-				isOperator={!!me?.is_operator}
+				isOperator={decidesAnywhere(me)}
 				statusOptions={STATUS_OPTIONS}
 				showUnassignedToggle={false}
 				searchPlaceholder="search assignee — email, name, or Slack ID"

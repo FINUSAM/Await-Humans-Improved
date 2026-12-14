@@ -91,6 +91,18 @@ awaithumans create-project fraud --name "Fraud Operations" --admin-email lead@ac
 awaithumans create-agent-key fraud --name fraud-detector-prod
 ```
 
+## In the dashboard
+
+- **Projects** (sidebar) lists the projects you belong to. Platform admins and auditors see every project; platform admins also get **New project**, which can appoint the first project admin.
+- Opening a project shows up to four tabs, depending on your permissions:
+  - **Members**: the permission matrix, with one row per person and one column per permission. Managers search the user directory to add someone with a preset, then use the pencil to fine-tune ticks and routing labels (`role`, `access_level`, `pool`). Columns you don't hold yourself are greyed out, because you can only grant what you have.
+  - **Agent keys** (`manage_agents`): create a key per agent and revoke it. The key is shown once, right after creation.
+  - **Access log**: who changed what access, for whom, and when, with the permissions added and removed on each change.
+  - **Settings**: rename or describe the project (`configure_project`). Platform admins can also archive or restore it.
+- The **Project** dropdown at the top of the sidebar narrows Tasks and Audit Log to one project. It lists only projects whose cases you can see.
+- On a case, **Claim**, **Submit** and **Cancel** appear only when your permissions in that case's project allow them. Hard delete isn't offered in the dashboard; it needs the admin token.
+- **Settings → Users** is where platform admins create people and set the two platform roles. Per-user role, access level and pool are no longer edited there, because routing labels now live on project memberships.
+
 ## Upgrading an existing install
 
 The migration creates a `default` project and moves every existing case into it. Existing platform admins become project admins of `default` (so nobody loses access they had); every other active user becomes a Reviewer there, with their old `role` / `access_level` / `pool` copied onto the membership. Each of these grants is recorded in the access log as a `migration` entry. Review them, then create real projects and move people across.

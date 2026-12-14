@@ -10,12 +10,12 @@ import {
 	completeTask,
 	cancelTask,
 	claimTask,
-	deleteTask,
 	type MeResponse,
 	type Task,
 	type AuditEntry,
 } from "@/lib/server";
 import { assigneeLabel, cn, completedByLabel, formatRelativeTime } from "@/lib/utils";
+import { permissionsIn, projectName } from "@/lib/permissions";
 import {
 	IDEMPOTENCY_KEY_DISPLAY_LENGTH,
 	SECONDS_PER_MINUTE,
@@ -212,65 +212,59 @@ function TaskDetailPageInner() {
 		}
 	};
 
-	const handleDelete = async () => {
-		if (!task) return;
-		const confirmed = window.confirm(
-			`Delete this task? The row will be removed from the DB. ` +
-				`Audit entries stay as a historical record.`,
-		);
-		if (!confirmed) return;
-		try {
-			await deleteTask(task.id);
-			router.push("/");
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to delete");
-		}
-	};
-
 	const isTerminal = task?.status
 		? TERMINAL_STATUSES.includes(task.status)
 		: false;
 
-	// Operator stepping in: someone else owns this task, but the operator
-	// is the omnipotent admin tier and can submit on their behalf. Surface
-	// this in the UI so the audit trail's `completed_by_email` can be
-	// reconciled with the assignee at a glance.
+	// What the viewer may do here comes from their permissions in this
+	// case's project (the server enforces the same rules):
+	// - decide: `decide_cases` AND (assignee, or `view_cases` to step in)
+	// - claim: `decide_cases`
+	// - cancel: `cancel_cases`
+	// Platform admins get nothing implicitly; hard delete is API-only
+	// (admin token), so the dashboard never offers it.
+	const perms = permissionsIn(me, task?.project_id);
+	const mayDecide = perms.has("decide_cases");
+	const isAssignee =
+		!!task &&
+		!!me &&
+		(task.assigned_to_user_id === me.user_id ||
+			(task.assigned_to_email !== null && task.assigned_to_email === me.email));
+
+	// Stepping in: someone else owns this task, and the viewer is a
+	// decider who can see every case in the project. Surface it so the
+	// audit trail's `completed_by` can be reconciled with the assignee.
 	const assigneeText = task ? assigneeLabel(task) : null;
 	const steppingIn =
-		!!me?.is_operator &&
+		mayDecide &&
+		perms.has("view_cases") &&
+		!isAssignee &&
 		!isTerminal &&
 		!!task &&
-		((task.assigned_to_email !== null &&
-			task.assigned_to_email !== me.email) ||
-			(task.assigned_to_user_id !== null &&
-				task.assigned_to_user_id !== me.user_id));
+		(task.assigned_to_email !== null || task.assigned_to_user_id !== null);
 
 	// Claim is available when (a) the task is non-terminal, (b) no one
-	// is assigned yet, and (c) the viewer is an operator (the only role
-	// the server's /claim route accepts). The button hides itself once
+	// is assigned yet, and (c) the viewer can decide in this project (the
+	// server's /claim route requires `decide_cases`). The button hides itself once
 	// a claim succeeds since `assigned_to_user_id` flips non-null on the
 	// next loadTask() refresh.
 	const canClaim =
 		!!task &&
-		!!me?.is_operator &&
+		mayDecide &&
 		!isTerminal &&
 		task.assigned_to_user_id === null &&
 		task.assigned_to_email === null;
 
-	// Whether to render the response form. Submitting requires the
-	// viewer to be the assignee OR an operator (per `/complete` auth).
-	// Without the `is_operator` branch, every operator who navigated to
-	// an unassigned task — even one they JUST claimed — would see the
-	// form disappear momentarily. With it, claimed-by-me tasks render
-	// the form right away.
+	// Whether to render the response form — mirrors `/complete` auth:
+	// a decider who is the assignee, or one who can view every case.
 	const canSubmitResponse =
 		!!task &&
 		!isTerminal &&
 		!!task.form_definition &&
-		!!me &&
-		(me.is_operator ||
-			task.assigned_to_user_id === me.user_id ||
-			task.assigned_to_email === me.email);
+		mayDecide &&
+		(isAssignee || perms.has("view_cases"));
+
+	const canCancel = !!task && !isTerminal && perms.has("cancel_cases");
 
 	if (loading) {
 		return <TerminalSpinner label="awaiting task" size="md" />;
@@ -313,6 +307,11 @@ function TaskDetailPageInner() {
 					)}
 					<div className="flex items-center gap-3 mt-2">
 						<StatusBadge status={task.status} />
+						{projectName(me, task.project_id) && (
+							<span className="text-[11px] font-mono text-white/45 px-1.5 py-0.5 rounded bg-white/5">
+								{projectName(me, task.project_id)}
+							</span>
+						)}
 						<span className="text-white/30 text-xs font-mono">{task.id}</span>
 						<CopyButton code={task.id} />
 					</div>
@@ -327,7 +326,7 @@ function TaskDetailPageInner() {
 							Claim task
 						</button>
 					)}
-					{!isTerminal && (
+					{canCancel && (
 						<button
 							type="button"
 							onClick={handleCancel}
@@ -336,13 +335,6 @@ function TaskDetailPageInner() {
 							Cancel Task
 						</button>
 					)}
-					<button
-						type="button"
-						onClick={handleDelete}
-						className="px-3 py-1.5 text-sm rounded-md border border-white/15 text-white/50 hover:text-red-400 hover:border-red-400/40 hover:bg-red-400/5 transition-colors"
-					>
-						Delete
-					</button>
 				</div>
 			</div>
 
@@ -450,7 +442,7 @@ function TaskDetailPageInner() {
 									<span className="font-mono text-amber-300">⚠</span>{" "}
 									Assigned to{" "}
 									<span className="font-mono">{assigneeText}</span>
-									{" · "}you're submitting as operator
+									{" · "}you're submitting on their behalf
 									{me?.email && (
 										<span className="text-amber-200/60">
 											{" "}
