@@ -335,6 +335,10 @@ def test_member_changes_are_access_logged(world: World) -> None:
     added = [e for e in entries if e["target_user_id"] == dave.id]
     assert added and added[0]["action"] == "member_added"
     assert added[0]["actor_user_id"] == world.alice.id
+    # Names are resolved for display, so the log doesn't read as hex ids.
+    assert added[0]["target_label"] in (dave.display_name, "dave@example.com")
+    assert added[0]["target_label"]
+    assert added[0]["actor_label"] in (world.alice.display_name, "alice@example.com")
     _login(world.client, "bob@example.com")
     assert world.client.get("/api/projects/fraud/access-log").status_code == 403
 

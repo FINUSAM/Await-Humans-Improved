@@ -26,7 +26,7 @@ from awaithumans.server.core.project_auth import (
     require_platform_admin,
 )
 from awaithumans.server.db.connection import get_session
-from awaithumans.server.db.models import Project
+from awaithumans.server.db.models import AccessLogEntry, Project
 from awaithumans.server.schemas.project import (
     AccessLogEntryResponse,
     CreateProjectRequest,
@@ -237,7 +237,8 @@ async def access_log_route(
     entries = await access_log_service.list_entries(
         session, project_id=project.id, limit=limit, offset=offset
     )
-    return [AccessLogEntryResponse.model_validate(e) for e in entries]
+    labels = await access_log_service.labels_for(session, entries)
+    return [_log_entry(e, labels) for e in entries]
 
 
 # ─── Helpers (response shaping only) ─────────────────────────────────
@@ -262,6 +263,14 @@ async def _not_member(session: AsyncSession, caller: Caller, project: Project) -
 def _project(project: Project, perms: frozenset[Permission]) -> ProjectResponse:
     data = ProjectResponse.model_validate(project)
     data.my_permissions = [Permission(v) for v in sorted_values(perms)]
+    return data
+
+
+def _log_entry(entry: AccessLogEntry, labels: dict[str, str]) -> AccessLogEntryResponse:
+    data = AccessLogEntryResponse.model_validate(entry)
+    data.actor_label = labels.get(entry.actor_user_id or "")
+    target = entry.target_user_id or entry.target_agent_key_id
+    data.target_label = labels.get(target or "")
     return data
 
 

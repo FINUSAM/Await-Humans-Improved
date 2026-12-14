@@ -137,3 +137,6 @@ class AccessLogEntryResponse(_Timestamps):
     before: dict[str, Any] | None
     after: dict[str, Any] | None
     created_at: datetime
+    # Display names resolved at read time (None if the user/key is gone).
+    actor_label: str | None = None
+    target_label: str | None = None

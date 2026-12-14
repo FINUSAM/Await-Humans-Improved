@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from awaithumans.server.db.models import AccessLogEntry
+from awaithumans.server.db.models import AccessLogEntry, AgentKey, User
 
 
 @dataclass(frozen=True)
@@ -60,3 +60,27 @@ async def list_entries(
         .offset(offset)
     )
     return list(result.scalars().all())
+
+
+async def labels_for(session: AsyncSession, entries: list[AccessLogEntry]) -> dict[str, str]:
+    """Human labels for the users and agent keys the entries mention, keyed
+    by id, so the log reads as names rather than hex ids. Ids that no
+    longer resolve (deleted users) are simply absent."""
+    user_ids = {
+        uid for e in entries for uid in (e.actor_user_id, e.target_user_id) if uid is not None
+    }
+    key_ids = {e.target_agent_key_id for e in entries if e.target_agent_key_id is not None}
+    labels: dict[str, str] = {}
+    if user_ids:
+        users = await session.execute(
+            select(User).where(User.id.in_(user_ids))  # type: ignore[attr-defined]
+        )
+        for u in users.scalars().all():
+            labels[u.id] = u.display_name or u.email or u.slack_user_id or u.id
+    if key_ids:
+        keys = await session.execute(
+            select(AgentKey).where(AgentKey.id.in_(key_ids))  # type: ignore[attr-defined]
+        )
+        for k in keys.scalars().all():
+            labels[k.id] = k.name
+    return labels
