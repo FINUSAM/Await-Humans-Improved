@@ -1,0 +1,111 @@
+---
+title: "Projects and access control"
+description: "Isolate teams into projects, and grant people per-project permissions — Jenkins-style."
+---
+
+Every case belongs to one **project** (for example `fraud`, `payments`, `loyalty`). A project has its own members, agent keys, cases and access log. People only see and act on cases in projects where they've been granted permission.
+
+## Who can do what
+
+There are two levels.
+
+**Platform level** — flags on the user (Settings → Users):
+
+| Flag | Allows |
+|---|---|
+| Platform admin (`is_operator`) | Create and archive projects, manage users, appoint a project's first admin. **Grants no access to cases.** |
+| Platform auditor (`is_platform_auditor`) | Read-only: every project's cases, audit trails, members and access logs. Can't decide anything. |
+
+A platform admin who needs to see a project's cases grants themselves a project permission like anyone else — and that grant is recorded in the project's access log.
+
+**Project level** — granted per person, per project:
+
+| Permission | Allows |
+|---|---|
+| `view_cases` | See all of the project's cases |
+| `decide_cases` | Submit decisions — on cases assigned to them, or any case if they also hold `view_cases`. Also makes them eligible for routing. |
+| `reassign_cases` | Move a case to another member |
+| `cancel_cases` | Withdraw a case |
+| `view_audit` | Read every case's decision trail and the project's access log |
+| `manage_agents` | Create and revoke the project's agent keys |
+| `configure_project` | Rename the project and (later) set its policies |
+| `manage_members` | Add and remove members, and change their permissions |
+
+Presets so you don't tick boxes one by one:
+
+| Preset | Permissions |
+|---|---|
+| Viewer | `view_cases` |
+| Reviewer | `decide_cases` — sees only cases assigned to them |
+| Lead | `view_cases`, `decide_cases`, `reassign_cases`, `view_audit` |
+| Project admin | everything |
+
+## Safety rules
+
+- A member manager can only grant or revoke permissions they hold themselves.
+- A project can never be left without someone holding `manage_members`.
+- Every membership change, agent-key change and platform-role change is written to the access log: who, what, for whom, before → after, when.
+- Removing someone from a project immediately removes their access to its cases, including cases already assigned to them.
+
+## Agent keys
+
+Each agent authenticates with its own key, bound to one project:
+
+```bash
+awaithumans create-agent-key fraud --name fraud-detector-prod
+# ah_ak_… (shown once)
+```
+
+or from the dashboard (Projects → Agent keys, needs `manage_agents`). Use it as the agent's bearer token:
+
+```bash
+export AWAITHUMANS_ADMIN_API_TOKEN=ah_ak_…   # sent as the Bearer token
+```
+
+or pass it explicitly (`api_key=` in Python, `apiKey` in TypeScript).
+
+An agent key can:
+
+- create cases — always in its own project (naming another project is refused with 403)
+- read, poll and cancel **the cases it created**
+
+It can't decide cases, see other agents' cases, or manage anything. Revoked keys are refused immediately (401).
+
+The legacy `ADMIN_API_TOKEN` still works for automation and migrations. It can create a case in any project (`"project": "<slug>"` in the create body; omitted → the `default` project), and it's the only credential that can hard-delete a case. Prefer per-agent keys for agents.
+
+## Routing stays inside the project
+
+`assign_to` only ever resolves to **active members of the case's project who hold `decide_cases`**. Routing labels (`role`, `access_level`, `pool`) are set on the membership, so one person can be an `analyst` in Fraud and a `lead` in Loyalty. Naming someone outside the project fails the create with `ASSIGNEE_NOT_FOUND` (422). See [Routing](/routing/overview).
+
+## Setting up
+
+```bash
+# 1. People (once, platform-wide)
+awaithumans add-user --email lead@acme.com --password '…'
+
+# 2. A project with its first admin
+awaithumans create-project fraud --name "Fraud Operations" --admin-email lead@acme.com
+
+# 3. The project admin adds the team and mints the agent key from the dashboard,
+#    or:
+awaithumans create-agent-key fraud --name fraud-detector-prod
+```
+
+## Upgrading an existing install
+
+The migration creates a `default` project and moves every existing case into it. Existing platform admins become project admins of `default` (so nobody loses access they had); every other active user becomes a Reviewer there, with their old `role` / `access_level` / `pool` copied onto the membership. Each of these grants is recorded in the access log as a `migration` entry. Review them, then create real projects and move people across.
+
+## API
+
+| Method | Path | Needs |
+|---|---|---|
+| GET | `/api/permissions` | logged in |
+| GET / POST | `/api/projects` | list: anyone (filtered); create: platform admin |
+| GET / PATCH | `/api/projects/{slug}` | rename: `configure_project`; archive: platform admin |
+| GET | `/api/projects/{slug}/members` | `manage_members` or platform admin/auditor |
+| PUT / DELETE | `/api/projects/{slug}/members/{user_id}` | `manage_members` or platform admin |
+| GET | `/api/projects/{slug}/member-candidates?q=` | `manage_members` or platform admin |
+| GET | `/api/projects/{slug}/access-log` | `view_audit`, `manage_members`, platform admin or auditor |
+| GET / POST / DELETE | `/api/projects/{slug}/agent-keys[/{id}]` | `manage_agents` |
+
+`PUT …/members/{user_id}` takes either `{"preset": "lead"}` or `{"permissions": ["view_cases", …]}`, plus optional `role`, `access_level`, `pool`. `GET /api/auth/me` returns the caller's projects and their permissions in each.

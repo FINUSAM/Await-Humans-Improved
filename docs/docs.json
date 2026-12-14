@@ -83,6 +83,7 @@
             "pages": [
               "self-hosting/docker-compose",
               "self-hosting/configuration",
+              "self-hosting/projects-and-access",
               "self-hosting/security"
             ]
           },
