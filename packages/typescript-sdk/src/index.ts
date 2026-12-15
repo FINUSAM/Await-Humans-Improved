@@ -4,6 +4,7 @@ export type { EmbedTokenOptions, EmbedTokenResult } from "./types/embed.js";
 
 // ─── SDK types (used by developers in their agent code) ─────────────
 export type {
+	ApprovalStage,
 	AwaitHumanOptions,
 	AssignTo,
 	HumanIdentity,

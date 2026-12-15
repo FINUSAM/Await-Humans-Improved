@@ -87,6 +87,7 @@ import { generateIdempotencyKey } from "../../internal/idempotency.js";
 import {
 	serializeAssignTo,
 	serializeVerifierConfig,
+	serializeApprovals,
 } from "../../internal/wire.js";
 import type { AssignTo, AwaitHumanOptions, VerifierConfig } from "../../types/index.js";
 
@@ -207,6 +208,8 @@ export async function awaitHuman<TPayload, TResponse>(
 		),
 		redact_payload: options.redactPayload ?? false,
 		callback_url: options.callbackUrl,
+		approvals: serializeApprovals(options.approvals),
+		action: options.action ?? null,
 	};
 
 	const task = await createTaskOnServer({

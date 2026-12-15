@@ -10,7 +10,11 @@
  * and only validates user inputs (payload/response against caller schemas).
  */
 
-import type { TaskStatus, VerifierConfig } from "../types/index.js";
+import type {
+	ApprovalStage,
+	TaskStatus,
+	VerifierConfig,
+} from "../types/index.js";
 
 // ─── POST /api/tasks ─────────────────────────────────────────────────
 
@@ -27,6 +31,33 @@ export interface CreateTaskRequestWire {
 	verifier_config: unknown | null;
 	redact_payload: boolean;
 	callback_url: string | null;
+	approvals?: ApprovalStageWire[] | null;
+	action?: Record<string, unknown> | null;
+}
+
+export interface ApprovalStageWire {
+	name?: string;
+	required?: number;
+	role?: string;
+	access_level?: string;
+	pool?: string;
+	emails?: string[];
+}
+
+export function serializeApprovals(
+	stages: ApprovalStage[] | undefined,
+): ApprovalStageWire[] | null {
+	if (!stages || stages.length === 0) return null;
+	return stages.map((s) => {
+		const wire: ApprovalStageWire = {};
+		if (s.name !== undefined) wire.name = s.name;
+		if (s.required !== undefined) wire.required = s.required;
+		if (s.role !== undefined) wire.role = s.role;
+		if (s.accessLevel !== undefined) wire.access_level = s.accessLevel;
+		if (s.pool !== undefined) wire.pool = s.pool;
+		if (s.emails !== undefined) wire.emails = s.emails;
+		return wire;
+	});
 }
 
 export interface CreateTaskResponseWire {
