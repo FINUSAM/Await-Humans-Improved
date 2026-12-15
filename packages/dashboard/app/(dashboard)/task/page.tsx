@@ -557,6 +557,18 @@ function TaskDetailPageInner() {
 							<span className="text-white/50">Timeout:</span>{" "}
 							{Math.round(task.timeout_seconds / SECONDS_PER_MINUTE)} minutes
 						</div>
+						{!isTerminal && task.escalated_at && (
+							<div>
+								<span className="text-white/50">Escalated:</span>{" "}
+								{new Date(task.escalated_at).toLocaleString()}
+							</div>
+						)}
+						{!isTerminal && !task.escalated_at && task.escalate_at && (
+							<div>
+								<span className="text-white/50">Escalates:</span>{" "}
+								{new Date(task.escalate_at).toLocaleString()}
+							</div>
+						)}
 						<div>
 							<span className="text-white/50">Created:</span>{" "}
 							{new Date(task.created_at).toLocaleString()}

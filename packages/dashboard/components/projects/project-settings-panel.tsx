@@ -32,22 +32,32 @@ export function ProjectSettingsPanel({
 	const [description, setDescription] = useState(project.description ?? "");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [saved, setSaved] = useState(false);
+	// Which form last saved, so its own "Saved" shows.
+	const [saved, setSaved] = useState<"details" | "policy" | null>(null);
 
 	const dirty = name.trim() !== project.name || (description.trim() || null) !== project.description;
 	const [minApprovers, setMinApprovers] = useState(String(project.min_approvers ?? ""));
 	const [maxSendBacks, setMaxSendBacks] = useState(String(project.max_send_backs));
+	const [remindPct, setRemindPct] = useState(String(project.reminder_at_percent ?? ""));
+	const [escalatePct, setEscalatePct] = useState(String(project.escalate_at_percent ?? ""));
+	const [escalationRole, setEscalationRole] = useState(project.escalation_role ?? "");
 	const policyDirty =
 		(Number(minApprovers) || null) !== (project.min_approvers ?? null) ||
-		Number(maxSendBacks) !== project.max_send_backs;
+		Number(maxSendBacks) !== project.max_send_backs ||
+		(Number(remindPct) || null) !== (project.reminder_at_percent ?? null) ||
+		(Number(escalatePct) || null) !== (project.escalate_at_percent ?? null) ||
+		(escalationRole.trim() || null) !== (project.escalation_role ?? null);
 
-	const run = async (body: Parameters<typeof updateProject>[1]) => {
+	const run = async (
+		body: Parameters<typeof updateProject>[1],
+		form: "details" | "policy" | null = null,
+	) => {
 		setBusy(true);
 		setError(null);
-		setSaved(false);
+		setSaved(null);
 		try {
 			onChanged(await updateProject(project.slug, body));
-			setSaved(true);
+			setSaved(form);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Couldn't save.");
 		} finally {
@@ -60,7 +70,8 @@ export function ProjectSettingsPanel({
 			<form
 				onSubmit={(e) => {
 					e.preventDefault();
-					if (dirty) run({ name: name.trim(), description: description.trim() || null });
+					if (dirty)
+						run({ name: name.trim(), description: description.trim() || null }, "details");
 				}}
 				className="border border-white/10 rounded-lg bg-white/[0.015] px-4 py-4 space-y-3"
 			>
@@ -79,7 +90,9 @@ export function ProjectSettingsPanel({
 				{error && <div className="text-xs text-red-400">{error}</div>}
 				{canConfigure && (
 					<div className="flex items-center justify-end gap-3">
-						{saved && !dirty && <span className="text-[11px] text-brand">Saved</span>}
+						{saved === "details" && !dirty && (
+							<span className="text-[11px] text-brand">Saved</span>
+						)}
 						<button type="submit" disabled={!dirty || busy} className="px-3 py-1.5 text-xs rounded-md bg-brand text-black font-semibold disabled:opacity-40">
 							{busy ? "Saving…" : "Save"}
 						</button>
@@ -94,7 +107,10 @@ export function ProjectSettingsPanel({
 						run({
 							min_approvers: Number(minApprovers) || 0,
 							max_send_backs: Number(maxSendBacks),
-						});
+							reminder_at_percent: Number(remindPct) || 0,
+							escalate_at_percent: Number(escalatePct) || 0,
+							escalation_role: escalationRole.trim(),
+						}, "policy");
 				}}
 				className="border border-white/10 rounded-lg bg-white/[0.015] px-4 py-4 space-y-3"
 			>
@@ -133,8 +149,55 @@ export function ProjectSettingsPanel({
 						onChange={(e) => setMaxSendBacks(e.target.value)}
 					/>
 				</label>
+				<div className="pt-2 text-xs text-white/45 max-w-lg">
+					Reminders and escalation: each time a case reaches someone, they're reminded
+					and then the case moves to a backup, at these points of the time they have
+					left. Empty turns a step off. Agents can override both per case.
+				</div>
+				<div className="grid grid-cols-2 gap-3">
+					<label className="block space-y-1">
+						<span className="text-[11px] text-white/50">Remind at (% of time left)</span>
+						<input
+							type="number"
+							min={0}
+							max={99}
+							className={inputClass}
+							value={remindPct}
+							disabled={!canConfigure}
+							onChange={(e) => setRemindPct(e.target.value)}
+						/>
+					</label>
+					<label className="block space-y-1">
+						<span className="text-[11px] text-white/50">Escalate at (% of time left)</span>
+						<input
+							type="number"
+							min={0}
+							max={99}
+							className={inputClass}
+							value={escalatePct}
+							disabled={!canConfigure}
+							onChange={(e) => setEscalatePct(e.target.value)}
+						/>
+					</label>
+				</div>
+				<label className="block space-y-1">
+					<span className="text-[11px] text-white/50">
+						Escalate to role (empty = anyone who can reassign cases)
+					</span>
+					<input
+						className={inputClass}
+						value={escalationRole}
+						maxLength={80}
+						placeholder="e.g. lead"
+						disabled={!canConfigure}
+						onChange={(e) => setEscalationRole(e.target.value)}
+					/>
+				</label>
 				{canConfigure && (
-					<div className="flex justify-end">
+					<div className="flex items-center justify-end gap-3">
+						{saved === "policy" && !policyDirty && (
+							<span className="text-[11px] text-brand">Saved</span>
+						)}
 						<button type="submit" disabled={!policyDirty || busy} className="px-3 py-1.5 text-xs rounded-md bg-brand text-black font-semibold disabled:opacity-40">
 							{busy ? "Saving…" : "Save policy"}
 						</button>

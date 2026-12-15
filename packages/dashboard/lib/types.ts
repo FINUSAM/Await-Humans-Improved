@@ -78,6 +78,22 @@ export interface Task {
 	/** The exact action the agent will execute if approved. */
 	action: Record<string, unknown> | null;
 	action_fingerprint: string | null;
+	/** Per-case reminder / escalation override sent by the agent. */
+	escalation_policy: Record<string, unknown> | null;
+	/** When the current holder is reminded / the case escalates. */
+	remind_at: string | null;
+	escalate_at: string | null;
+	reminded_at: string | null;
+	escalated_at: string | null;
+}
+
+/** The signed-in person's out-of-office status. */
+export interface AwayStatus {
+	away_until: string | null;
+	delegate_user_id: string | null;
+	delegate_label: string | null;
+	/** Cases handed to the delegate by the last change. */
+	handed_over: number;
 }
 
 export interface ApprovalStageSpec {
@@ -189,6 +205,11 @@ export interface Project {
 	min_approvers: number | null;
 	/** Send-backs allowed before a further one rejects the case. */
 	max_send_backs: number;
+	/** Remind / escalate at this % of each holder's time left; null = off. */
+	reminder_at_percent: number | null;
+	escalate_at_percent: number | null;
+	/** Role escalations go to; null = anyone who can reassign cases. */
+	escalation_role: string | null;
 	my_permissions: Permission[];
 }
 

@@ -68,6 +68,11 @@ function baseTask(overrides: Partial<Task> = {}): Task {
 		proposed_response: null,
 		action: null,
 		action_fingerprint: null,
+		escalation_policy: null,
+		remind_at: null,
+		escalate_at: null,
+		reminded_at: null,
+		escalated_at: null,
 		...overrides,
 	};
 }

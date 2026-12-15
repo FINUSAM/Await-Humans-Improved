@@ -54,6 +54,9 @@ export async function updateProject(
 		archived?: boolean;
 		min_approvers?: number;
 		max_send_backs?: number;
+		reminder_at_percent?: number;
+		escalate_at_percent?: number;
+		escalation_role?: string;
 	},
 ): Promise<Project> {
 	return apiFetch<Project>(p(ref), {

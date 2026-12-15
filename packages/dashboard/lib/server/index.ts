@@ -11,6 +11,7 @@ export type {
 	AgentKey,
 	AssigneeCandidate,
 	AuditEntry,
+	AwayStatus,
 	CompleteTaskRequest,
 	CreatedAgentKey,
 	HealthResponse,
@@ -26,6 +27,7 @@ export type {
 } from "@/lib/types";
 
 export { fetchAuditTrail } from "./audit";
+export { clearAway, fetchAway, fetchDelegateCandidates, setAway } from "./away";
 export {
 	createFirstOperator,
 	fetchMe,
