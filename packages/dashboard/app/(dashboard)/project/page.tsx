@@ -16,6 +16,7 @@ import { AccessLogPanel } from "@/components/projects/access-log-panel";
 import { AgentKeysPanel } from "@/components/projects/agent-keys-panel";
 import { MembersPanel } from "@/components/projects/members-panel";
 import { ProjectSettingsPanel } from "@/components/projects/project-settings-panel";
+import { WebhooksPanel } from "@/components/projects/webhooks-panel";
 import { TerminalSpinner } from "@/components/terminal-spinner";
 import { matchingPreset, PRESET_LABELS } from "@/lib/permissions";
 import {
@@ -29,11 +30,12 @@ import {
 import { useSelectedProject } from "@/lib/use-selected-project";
 import { cn } from "@/lib/utils";
 
-type Tab = "members" | "agents" | "access-log" | "settings";
+type Tab = "members" | "agents" | "webhooks" | "access-log" | "settings";
 
 const TAB_LABELS: Record<Tab, string> = {
 	members: "Members",
 	agents: "Agent keys",
+	webhooks: "Webhooks",
 	"access-log": "Access log",
 	settings: "Settings",
 };
@@ -46,6 +48,7 @@ function visibleTabs(project: Project, me: MeResponse | null): Tab[] {
 	const tabs: Tab[] = [];
 	if (admin || auditor || mine.has("manage_members")) tabs.push("members");
 	if (mine.has("manage_agents")) tabs.push("agents");
+	if (mine.has("configure_project")) tabs.push("webhooks");
 	if (admin || auditor || mine.has("view_audit") || mine.has("manage_members")) {
 		tabs.push("access-log");
 	}
@@ -171,6 +174,7 @@ function ProjectPageInner() {
 				/>
 			)}
 			{tab === "agents" && <AgentKeysPanel project={project} />}
+			{tab === "webhooks" && <WebhooksPanel project={project} />}
 			{tab === "access-log" && <AccessLogPanel project={project} />}
 			{tab === "settings" && (
 				<ProjectSettingsPanel

@@ -104,3 +104,10 @@ export {
 	type User,
 	type UserListFilters,
 } from "./users";
+export {
+	createWebhook,
+	deleteWebhook,
+	fetchCaseEventTypes,
+	fetchWebhooks,
+	retryFailedWebhook,
+} from "./webhooks";

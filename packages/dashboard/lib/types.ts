@@ -261,3 +261,28 @@ export interface AccessLogEntry {
 	actor_label: string | null;
 	target_label: string | null;
 }
+
+/** A project webhook that receives the project's case events. */
+export interface WebhookSubscription {
+	id: string;
+	url: string;
+	description: string | null;
+	/** null = every event type. */
+	event_types: string[] | null;
+	active: boolean;
+	created_at: string;
+	health: "new" | "healthy" | "failing";
+	consecutive_failures: number;
+	failing_since: string | null;
+	last_success_at: string | null;
+	last_failure_at: string | null;
+	last_error: string | null;
+	/** Deliveries that gave up and can be retried. */
+	failed_deliveries: number;
+}
+
+/** Returned once at creation — `secret` is never shown again. */
+export interface CreatedWebhook {
+	subscription: WebhookSubscription;
+	secret: string;
+}

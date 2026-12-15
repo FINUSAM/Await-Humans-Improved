@@ -72,6 +72,10 @@ export const PROJECT_SLUG_MAX_LENGTH = 64;
 export const PROJECT_NAME_MAX_LENGTH = 120;
 export const AGENT_KEY_MAX_NAME_LENGTH = 80;
 
+// Project webhooks — mirror WEBHOOK_URL_MAX_LENGTH / WEBHOOK_DESCRIPTION_MAX_LENGTH on the server.
+export const WEBHOOK_URL_MAX_LENGTH = 2000;
+export const WEBHOOK_DESCRIPTION_MAX_LENGTH = 200;
+
 /** Error detail the server returns when an embedded form tries to submit
  * while decisions are dashboard-only (AWAITHUMANS_DECISIONS_DASHBOARD_ONLY). */
 export const EMBED_DECISIONS_DASHBOARD_ONLY = "decisions_dashboard_only";
