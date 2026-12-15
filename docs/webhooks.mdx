@@ -5,6 +5,13 @@ description: "How awaithumans pushes terminal-state notifications to your servic
 
 When you create a task with `callback_url=...`, the awaithumans server stops asking you to long-poll. Instead, on every terminal-state transition it POSTs an HMAC-signed JSON body to your URL. This is the foundation the [Temporal](/adapters/temporal) and [LangGraph](/adapters/langgraph) adapters ride on — but it's also useful on its own for any service that prefers push over pull.
 
+<Note>
+For a project's decision records (every stage of every case, sent to a
+records system with a per-webhook secret), use
+[Decision records](/self-hosting/decision-records). This page covers the
+per-case `callback_url`, whose body now also includes that `record`.
+</Note>
+
 ## When to use callback_url vs polling
 
 | You're building | Use |
@@ -269,3 +276,4 @@ This skips the awaithumans server entirely — your test exercises just the veri
 - [Temporal adapter](/adapters/temporal) — full workflow + receiver pattern
 - [LangGraph adapter](/adapters/langgraph) — interrupt/resume in a single process, no separate receiver
 - [Self-hosting → Security](/self-hosting/security) — full crypto primitives reference
+- [Decision records](/self-hosting/decision-records) — project webhooks for every case event
