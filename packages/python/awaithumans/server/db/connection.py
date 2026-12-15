@@ -17,6 +17,9 @@ from sqlalchemy.orm import sessionmaker
 from alembic import command
 from awaithumans.server.core.config import settings
 
+# Registers the listener that records a case event alongside each audit entry.
+from awaithumans.server.db import case_event_capture  # noqa: F401, E402
+
 # Columns that pre-PR-6 alembic migrations created as
 # `TIMESTAMP WITHOUT TIME ZONE`. On Postgres asyncpg refuses to bind
 # tz-aware Python datetimes against these, which broke the timeout

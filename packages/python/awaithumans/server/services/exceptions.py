@@ -510,9 +510,7 @@ class NoPendingApprovalError(ServiceError):
 
     def __init__(self, task_id: str) -> None:
         self.task_id = task_id
-        super().__init__(
-            f"You have no approval waiting on task '{task_id}' at its current stage."
-        )
+        super().__init__(f"You have no approval waiting on task '{task_id}' at its current stage.")
 
 
 class SendBackCommentRequiredError(ServiceError):
@@ -538,3 +536,27 @@ class InvalidEscalationPolicyError(ServiceError):
     status_code = 422
     error_code = "INVALID_ESCALATION_POLICY"
     docs_path = "invalid-escalation-policy"
+
+
+class InvalidWebhookSubscriptionError(ServiceError):
+    """A project webhook subscription's URL or event types are invalid."""
+
+    status_code = 422
+    error_code = "INVALID_WEBHOOK_SUBSCRIPTION"
+    docs_path = "invalid-webhook-subscription"
+
+
+class WebhookSubscriptionNotFoundError(ServiceError):
+    """No such webhook subscription in this project."""
+
+    status_code = 404
+    error_code = "WEBHOOK_SUBSCRIPTION_NOT_FOUND"
+    docs_path = "webhook-subscription-not-found"
+
+
+class WebhookSubscriptionLimitError(ServiceError):
+    """The project already has the maximum number of webhook subscriptions."""
+
+    status_code = 409
+    error_code = "WEBHOOK_SUBSCRIPTION_LIMIT"
+    docs_path = "webhook-subscription-limit"

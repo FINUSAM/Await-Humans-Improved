@@ -56,3 +56,23 @@ async def manager_scope(
     if caller.kind == "admin_token" or caller.is_platform_admin:
         return None
     return await require_project_permission(session, caller, project_id, permission)
+
+
+async def require_records_access(session: AsyncSession, caller: Caller, project_id: str) -> None:
+    """Who may read a project's decision records (events + records):
+
+    - the admin token;
+    - an agent key of this project (a records service is usually one);
+    - a platform auditor;
+    - a member holding both `view_cases` and `view_audit` (records carry
+      payloads and responses as well as the trail).
+    """
+    if caller.kind == "admin_token" or caller.is_platform_auditor:
+        return
+    if caller.kind == "agent":
+        if caller.agent_project_id == project_id:
+            return
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=_FORBIDDEN)
+    perms = await caller_permissions(session, caller, project_id)
+    if not {Permission.VIEW_CASES, Permission.VIEW_AUDIT} <= perms:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=_FORBIDDEN)

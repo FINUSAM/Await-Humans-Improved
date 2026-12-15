@@ -19,6 +19,7 @@ import asyncio
 import logging
 
 from awaithumans.server.db.connection import get_async_session_factory
+from awaithumans.server.services.case_event_service import prepare_due_events
 from awaithumans.server.services.webhook_dispatch import process_due_deliveries
 from awaithumans.utils.constants import WEBHOOK_SCHEDULER_INTERVAL_SECONDS
 
@@ -42,6 +43,9 @@ async def run_webhook_scheduler() -> None:
     while True:
         try:
             async with factory() as session:
+                # Turn new case events into records + queued deliveries
+                # first, so they go out in this same tick.
+                await prepare_due_events(session)
                 attempted = await process_due_deliveries(session)
             if attempted:
                 logger.debug("Processed %d webhook deliveries", attempted)

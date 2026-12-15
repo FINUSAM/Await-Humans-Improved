@@ -10,6 +10,7 @@ For TaskStatus enum, import from awaithumans.types.
 from awaithumans.server.db.models.access_log import AccessLogEntry
 from awaithumans.server.db.models.agent_key import AgentKey
 from awaithumans.server.db.models.audit import AuditEntry
+from awaithumans.server.db.models.case_event import CaseEvent
 from awaithumans.server.db.models.consumed_email_token import ConsumedEmailToken
 from awaithumans.server.db.models.email_sender_identity import EmailSenderIdentity
 from awaithumans.server.db.models.project import Project
@@ -27,12 +28,14 @@ from awaithumans.server.db.models.webhook_delivery import (
     WebhookDelivery,
     WebhookDeliveryStatus,
 )
+from awaithumans.server.db.models.webhook_subscription import WebhookSubscription
 from awaithumans.types import TaskStatus
 
 __all__ = [
     "AccessLogEntry",
     "AgentKey",
     "AuditEntry",
+    "CaseEvent",
     "ConsumedEmailToken",
     "EmailSenderIdentity",
     "Project",
@@ -46,5 +49,6 @@ __all__ = [
     "TaskStatus",
     "User",
     "WebhookDelivery",
+    "WebhookSubscription",
     "WebhookDeliveryStatus",
 ]

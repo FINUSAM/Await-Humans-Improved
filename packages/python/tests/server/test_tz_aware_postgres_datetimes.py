@@ -69,6 +69,13 @@ _ALREADY_TZ_AWARE_IN_MIGRATION: frozenset[tuple[str, str]] = frozenset(
         ("agent_keys", "revoked_at"),
         # 20261216_1000_add_escalation_and_away.py
         ("users", "away_until"),
+        ("case_events", "occurred_at"),
+        ("case_events", "prepared_at"),
+        ("webhook_subscriptions", "created_at"),
+        ("webhook_subscriptions", "failing_since"),
+        ("webhook_subscriptions", "alerted_at"),
+        ("webhook_subscriptions", "last_success_at"),
+        ("webhook_subscriptions", "last_failure_at"),
         ("tasks", "remind_at"),
         ("tasks", "escalate_at"),
         ("tasks", "reminded_at"),

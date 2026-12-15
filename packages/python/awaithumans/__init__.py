@@ -73,6 +73,7 @@ from awaithumans.types import (
     VerifierConfig,
     VerifierResult,
 )
+from awaithumans.utils.event_signing import verify_event_signature
 
 # camelCase aliases per Pillar 12 rev 3 dual-naming. Same function
 # objects, second name.
@@ -175,6 +176,7 @@ __all__ = [
     "ApprovalStage",
     "AssignTo",
     "EscalationPolicy",
+    "verify_event_signature",
     "AwaitHumanOptions",
     "HumanIdentity",
     "TaskRecord",

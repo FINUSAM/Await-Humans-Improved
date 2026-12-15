@@ -17,7 +17,15 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from awaithumans.server.db.models import AuditEntry, Task, TaskStatus, User
+from awaithumans.server.db.models import (
+    AuditEntry,
+    SlackTaskMessage,
+    Task,
+    TaskApproval,
+    TaskStatus,
+    User,
+    WebhookDelivery,
+)
 from awaithumans.server.services import approval_service, escalation_service
 from awaithumans.server.services.approval_chain import action_fingerprint, normalize_chain
 from awaithumans.server.services.exceptions import (
@@ -638,7 +646,13 @@ async def delete_task(session: AsyncSession, task_id: str) -> bool:
     and dropping them would erase evidence the operator may later need.
 
     Returns True if a row was removed, False if the task_id didn't exist.
+
+    Rows that reference the task (approvals, queued webhook deliveries,
+    Slack message pointers) go first — Postgres enforces those foreign
+    keys. Case events and audit entries stay.
     """
+    for model in (TaskApproval, WebhookDelivery, SlackTaskMessage):
+        await session.execute(delete(model).where(model.task_id == task_id))  # type: ignore[attr-defined]
     result = await session.execute(delete(Task).where(Task.id == task_id))
     await session.commit()
     return result.rowcount > 0

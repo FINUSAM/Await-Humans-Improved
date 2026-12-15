@@ -45,6 +45,8 @@ from awaithumans.server.routes import (
     away,
     email,
     health,
+    project_records,
+    project_webhooks,
     projects,
     setup,
     slack,
@@ -467,6 +469,8 @@ def create_app(*, serve_dashboard: bool = True) -> FastAPI:
     app.include_router(agent_keys.router, prefix="/api")
     app.include_router(setup.router, prefix="/api")
     app.include_router(webhook_deliveries.router, prefix="/api")
+    app.include_router(project_webhooks.router, prefix="/api")
+    app.include_router(project_records.router, prefix="/api")
     app.include_router(embed_routes.router)
 
     # ── Dashboard static files ───────────────────────────────────────

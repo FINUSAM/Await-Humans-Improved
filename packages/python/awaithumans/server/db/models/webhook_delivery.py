@@ -76,6 +76,11 @@ class WebhookDelivery(SQLModel, table=True):
 
     status: WebhookDeliveryStatus = Field(default=WebhookDeliveryStatus.PENDING)
 
+    # Set for deliveries of a case event to a project subscription;
+    # NULL for the per-case `callback_url` webhook.
+    subscription_id: str | None = Field(default=None, index=True)
+    event_id: str | None = Field(default=None)
+
     # Bookkeeping for the retry loop. Timestamp columns are
     # tz-aware so the scheduler's `next_attempt_at <= now` comparison
     # against `datetime.now(timezone.utc)` doesn't trip asyncpg.

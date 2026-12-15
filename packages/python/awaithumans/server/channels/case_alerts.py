@@ -83,16 +83,17 @@ async def alert_user(user_id: str, task_id: str, kind: str) -> None:
                 return
             headline, body = alert_text(kind, task)
             if user.slack_user_id:
-                await _slack(session, user.slack_user_id, headline, body, task_id)
+                await post_slack_dm(session, user.slack_user_id, headline, body, case_url(task_id))
             if user.email:
-                await _email(user.email, headline, body, task_id)
+                await send_alert_email(user.email, headline, body, case_url(task_id))
     except Exception:  # noqa: BLE001 — an alert never fails its trigger
         logger.exception("Case alert %s for task %s to %s failed", kind, task_id, user_id)
 
 
-async def _slack(
-    session: AsyncSession, slack_user_id: str, headline: str, body: str, task_id: str
+async def post_slack_dm(
+    session: AsyncSession, slack_user_id: str, headline: str, body: str, url: str
 ) -> None:
+    """DM `headline` + `body` with one "Open in dashboard" button to `url`."""
     client = await get_default_client(session)
     if client is None:
         return
@@ -107,7 +108,7 @@ async def _slack(
                     {
                         "type": "button",
                         "text": {"type": "plain_text", "text": "Open in dashboard"},
-                        "url": case_url(task_id),
+                        "url": url,
                     }
                 ],
             },
@@ -115,7 +116,10 @@ async def _slack(
     )
 
 
-async def _email(to: str, headline: str, body: str, task_id: str) -> None:
+async def send_alert_email(
+    to: str, headline: str, body: str, url: str, kind: str = "case_alert"
+) -> None:
+    """Email `headline` + `body` with an "Open in dashboard" link to `url`."""
     transport = resolve_default_transport()
     if transport is None or not settings.EMAIL_FROM:
         return
@@ -127,11 +131,11 @@ async def _email(to: str, headline: str, body: str, task_id: str) -> None:
             text=f"{headline}\n\n{body}\n",
             html=(
                 f"<p><strong>{html.escape(headline)}</strong></p><p>{lines}</p>"
-                f'<p><a href="{html.escape(case_url(task_id))}">Open in dashboard</a></p>'
+                f'<p><a href="{html.escape(url)}">Open in dashboard</a></p>'
             ),
             from_email=settings.EMAIL_FROM,
             from_name=settings.EMAIL_FROM_NAME,
             reply_to=settings.EMAIL_REPLY_TO,
-            tags={"kind": "case_alert"},
+            tags={"kind": kind},
         )
     )

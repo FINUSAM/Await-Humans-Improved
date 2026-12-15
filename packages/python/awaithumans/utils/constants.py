@@ -441,3 +441,49 @@ DEFAULT_ESCALATE_AT_PERCENT = 75
 ESCALATION_CHECK_INTERVAL_SECONDS = 30
 # Longest out-of-office a person can set in one go.
 MAX_AWAY_DAYS = 365
+
+# ─── Decision records (case events + project webhook subscriptions) ─────
+
+# Audit actions that become case events. The event type sent to
+# subscribers is "case." + action (e.g. "case.approved").
+CASE_EVENT_ACTIONS: frozenset[str] = frozenset(
+    {
+        "created",
+        "claimed",
+        "reassigned",
+        "delegated",
+        "escalated",
+        "escalation_failed",
+        "submitted_for_approval",
+        "approved",
+        "sent_back",
+        "approval_rejected",
+        "approval_reassigned",
+        "completed",
+        "verified",
+        "rejected",
+        "verification_exhausted",
+        "timed_out",
+        "cancelled",
+    }
+)
+CASE_EVENT_TYPE_PREFIX = "case."
+CASE_EVENT_TYPES: frozenset[str] = frozenset(
+    CASE_EVENT_TYPE_PREFIX + action for action in CASE_EVENT_ACTIONS
+)
+# Events turned into records + deliveries per scheduler tick.
+CASE_EVENT_PREPARE_BATCH = 100
+# Per-project subscription cap — a guard against a runaway script.
+MAX_WEBHOOK_SUBSCRIPTIONS_PER_PROJECT = 10
+# Consecutive failed attempts before a subscription counts as failing
+# and its project's managers are alerted (once per failing spell).
+WEBHOOK_FAILURE_ALERT_THRESHOLD = 3
+WEBHOOK_SUBSCRIPTION_SECRET_PREFIX = "whsec_"
+WEBHOOK_SUBSCRIPTION_SECRET_BYTES = 32
+WEBHOOK_URL_MAX_LENGTH = 2000
+WEBHOOK_DESCRIPTION_MAX_LENGTH = 200
+WEBHOOK_EVENT_ID_HEADER = "X-Awaithumans-Event-Id"
+WEBHOOK_SUBSCRIPTION_ID_HEADER = "X-Awaithumans-Subscription-Id"
+# Read API pages.
+RECORDS_PAGE_DEFAULT = 50
+RECORDS_PAGE_MAX = 200
