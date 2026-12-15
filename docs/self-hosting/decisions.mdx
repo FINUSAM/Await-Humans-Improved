@@ -1,0 +1,70 @@
+---
+title: "Who decides a case"
+description: "Only the assigned reviewer decides, only in the dashboard. Agents and tokens never decide."
+---
+
+An agent asks for approval of something consequential — block an account,
+reverse a payment. These rules make sure the right person approves it, in
+a place where we know who they are.
+
+## The rules
+
+1. **Only the assignee decides.** A case is decided by the person it's
+   assigned to, and they must hold `decide_cases` in the case's project.
+   Nobody submits on someone else's behalf — not a lead, not a project
+   admin, not a platform admin.
+2. **Tokens never decide.** The admin token and agent keys can create,
+   track, poll and cancel cases. They get `403` on
+   `POST /api/tasks/{id}/complete`. An agent can't approve its own request.
+3. **Decisions happen in the dashboard.** Slack and email only notify and
+   link to the case. The link opens the case behind the normal sign-in; it
+   never signs anyone in. A forwarded email or Slack message can't decide
+   anything.
+4. **Attribution comes from the session.** The server records who decided
+   and that it was via the dashboard. Fields in the request body that claim
+   otherwise (`completed_by_email`, `completed_via_channel`) are ignored.
+
+## Unassigned and reassigned cases
+
+- **Unassigned case:** anyone with `decide_cases` in the project can
+  **Claim** it (dashboard, or the Slack "Claim this task" button). Claiming
+  assigns it to them; they then decide it in the dashboard.
+- **Someone else should decide:** a member with `reassign_cases` (the Lead
+  preset has it) opens the case and uses **Reassign**. The new assignee must
+  be an active project member with `decide_cases`. The previous assignee
+  loses the ability to decide immediately — even a decision they were
+  submitting at that moment is refused. Each reassignment appears in the
+  case's timeline as `reassigned`, with who did it.
+
+```http
+GET  /api/tasks/{id}/assignee-candidates     → people the case can go to
+POST /api/tasks/{id}/reassign  {"user_id": "…"}
+```
+
+Both need `reassign_cases` in the case's project and a signed-in user.
+
+## What each channel does
+
+| Channel | Dashboard-only (default) |
+|---|---|
+| Dashboard | The assignee sees the decision form. Everyone else sees who it's assigned to. |
+| Slack | Notification with **Review in dashboard**. Broadcasts keep **Claim this task**, which assigns but doesn't decide. No "Open in Slack" modal. |
+| Email | Notification with a plain link to the case. No approve / reject buttons. |
+| Embedded form | Can show a case but not submit it (`403 decisions_dashboard_only`). |
+| Old links | Slack modals, email action links and sign-in links sent before the upgrade open the case behind the sign-in, or are refused. Nothing they do decides a case. |
+
+## The setting
+
+| Variable | Default | |
+|---|---|---|
+| `AWAITHUMANS_DECISIONS_DASHBOARD_ONLY` | `true` | Set `false` to restore upstream channel decisions: Slack modals, email one-click buttons, sign-in-by-link, embedded submit. |
+
+Rules 1, 2 and 4 hold either way: with the setting off, a Slack or email
+decision is still accepted only from the case's assignee.
+
+## Reviewers who only use Slack
+
+Sign-in links are off, so every reviewer needs a way to sign in to the
+dashboard: a password today, or SSO once it's set up. A Slack-only user
+with no password can still claim cases in Slack but can't decide them
+until they can sign in.

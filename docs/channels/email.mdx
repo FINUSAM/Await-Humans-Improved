@@ -3,6 +3,14 @@ title: "Email"
 description: "Deliver tasks via email. Action buttons for simple types, magic-link confirmation for everything else."
 ---
 
+<Note>
+This fork decides cases **only in the dashboard** by default
+(`AWAITHUMANS_DECISIONS_DASHBOARD_ONLY=true`). Emails notify and link to the case; they carry no approve / reject buttons and don't sign anyone in. The action-button and magic-link sections
+below apply only when that setting is `false`. See
+[Who decides a case](/self-hosting/decisions).
+</Note>
+
+
 The email channel sends an HTML email with the task description, payload context, and action buttons (or a "Review in dashboard" link for complex types). Recipients click → confirm on a small landing page → response is recorded.
 
 ## Transport options

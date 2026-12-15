@@ -3,6 +3,14 @@ title: "Slack"
 description: "Deliver tasks via Slack. Block Kit modal review, NL thread replies, broadcast claim, signed dashboard handoff for Slack-only users."
 ---
 
+<Note>
+This fork decides cases **only in the dashboard** by default
+(`AWAITHUMANS_DECISIONS_DASHBOARD_ONLY=true`). Slack messages notify, link to the case and, in channels, let people claim it; they don't open a decision form or sign anyone in. The modal, NL-reply and signed-handoff sections
+below apply only when that setting is `false`. See
+[Who decides a case](/self-hosting/decisions).
+</Note>
+
+
 The Slack channel posts tasks to a channel or DM, opens a Block Kit modal for the form, and accepts both structured submissions and natural-language thread replies (parsed by the [verifier](/adapters/verifier)). Reviewers without an email/password get a signed handoff URL that drops them into the dashboard authenticated.
 
 ![Slack broadcast — a task posted to a channel with a Claim button](/images/slack-broadcast.png)

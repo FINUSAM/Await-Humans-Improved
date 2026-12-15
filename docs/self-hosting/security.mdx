@@ -20,26 +20,25 @@ Server-internal HMAC keys (sessions, magic links, handoff links) are HKDF-derive
 
 ## Authorization model
 
-Three trust tiers:
+Callers are tokens (the admin token, per-project agent keys) or signed-in
+people, whose access comes from per-project permissions — see
+[Projects and access](/self-hosting/projects-and-access). The platform-admin
+flag grants no access to cases.
 
-1. **Admin bearer token** (`AWAITHUMANS_ADMIN_API_TOKEN`). Highest trust. Held by the agent process. Allows everything.
-2. **Operator session** (dashboard login). High trust. Allows everything except things the admin gate enforces explicitly (e.g. server config).
-3. **Reviewer session** (non-operator user). Scoped to tasks they're assigned. Cannot list / read / complete tasks belonging to others.
+| Route | Admin token | Agent key | Signed-in person |
+|---|---|---|---|
+| `POST /api/tasks` | ✓ | ✓ its project | ✗ |
+| `GET /api/tasks`, `GET /api/tasks/{id}` | ✓ | own cases | `view_cases`, or their own assigned cases |
+| `POST /api/tasks/{id}/complete` | ✗ | ✗ | **the assignee only**, with `decide_cases` |
+| `POST /api/tasks/{id}/claim` | ✗ | ✗ | `decide_cases`, unassigned cases |
+| `POST /api/tasks/{id}/reassign` | ✗ | ✗ | `reassign_cases` |
+| `POST /api/tasks/{id}/cancel` | ✓ | own cases | `cancel_cases` |
+| `GET /api/tasks/{id}/audit` | ✓ | own cases | `view_audit`, or their own assigned cases |
+| `DELETE /api/tasks/{id}` | ✓ | ✗ | ✗ |
 
-The task routes enforce this:
-
-| Route | Admin | Operator | Assignee | Other logged-in |
-|---|---|---|---|---|
-| `POST /api/tasks` | ✓ | ✓ | ✗ | ✗ |
-| `GET /api/tasks` | ✓ all | ✓ all | ✓ scoped | ✓ scoped |
-| `GET /api/tasks/{id}` | ✓ | ✓ | ✓ | ✗ |
-| `POST /api/tasks/{id}/complete` | ✓ | ✓ | ✓ | ✗ |
-| `POST /api/tasks/{id}/cancel` | ✓ | ✓ | ✗ | ✗ |
-| `GET /api/tasks/{id}/poll` | ✓ | ✓ | ✓ | ✗ |
-| `GET /api/tasks/{id}/audit` | ✓ | ✓ | ✗ | ✗ |
-| `DELETE /api/tasks/{id}` | ✓ | ✓ | ✗ | ✗ |
-
-For `GET /api/tasks` (list), non-operator sessions are server-side-scoped to `assigned_to_user_id == claims.user_id`. The client can't override the filter via query params.
+Decisions are made only in the dashboard by default: Slack and email
+messages notify and link to the case but can't decide it or sign anyone in.
+See [Who decides a case](/self-hosting/decisions).
 
 ## Rate limiting
 

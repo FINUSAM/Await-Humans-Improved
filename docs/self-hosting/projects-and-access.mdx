@@ -23,8 +23,8 @@ A platform admin who needs to see a project's cases grants themselves a project 
 | Permission | Allows |
 |---|---|
 | `view_cases` | See all of the project's cases |
-| `decide_cases` | Submit decisions — on cases assigned to them, or any case if they also hold `view_cases`. Also makes them eligible for routing. |
-| `reassign_cases` | Move a case to another member |
+| `decide_cases` | Decide cases assigned to them, and claim unassigned ones. Also makes them eligible for routing. |
+| `reassign_cases` | Move a case to another member who holds `decide_cases` |
 | `cancel_cases` | Withdraw a case |
 | `view_audit` | Read every case's decision trail and the project's access log |
 | `manage_agents` | Create and revoke the project's agent keys |
@@ -39,6 +39,8 @@ Presets so you don't tick boxes one by one:
 | Reviewer | `decide_cases` — sees only cases assigned to them |
 | Lead | `view_cases`, `decide_cases`, `reassign_cases`, `view_audit` |
 | Project admin | everything |
+
+Only the assignee decides a case — see [Who decides a case](/self-hosting/decisions).
 
 ## Safety rules
 
