@@ -35,6 +35,7 @@ import {
 	type FormValue,
 } from "@/components/form-renderer";
 import { SubmittedResponse } from "@/components/submitted-response";
+import { ApprovalPanel } from "@/components/tasks/approval-panel";
 import { ReassignControl } from "@/components/tasks/reassign-control";
 import { applyOptimisticRedaction } from "./optimistic-redact";
 
@@ -231,9 +232,14 @@ function TaskDetailPageInner() {
 	const assigneeText = task ? assigneeLabel(task) : null;
 	const isAssigned =
 		!!task && (task.assigned_to_user_id !== null || task.assigned_to_email !== null);
+	// With an approval chain, stage 0 is the analyst's decision; after
+	// that the case is with the reviewers (ApprovalPanel).
+	const hasChain = !!task && !!task.approval_chain && task.approval_chain.length > 0;
+	const inReview = hasChain && !!task && task.approval_stage > 0 && !isTerminal;
 	const canReassign = !!task && !isTerminal && perms.has("reassign_cases");
 	// Shown to everyone else who can see an open, assigned case.
-	const assignedElsewhere = !!task && !isTerminal && isAssigned && !isAssignee;
+	const assignedElsewhere =
+		!!task && !isTerminal && isAssigned && !isAssignee && !inReview;
 
 	// Claim is available when (a) the task is non-terminal, (b) no one
 	// is assigned yet, and (c) the viewer can decide in this project (the
@@ -249,7 +255,12 @@ function TaskDetailPageInner() {
 
 	// Whether to render the response form — mirrors `/complete` auth.
 	const canSubmitResponse =
-		!!task && !isTerminal && !!task.form_definition && mayDecide && isAssignee;
+		!!task &&
+		!isTerminal &&
+		!inReview &&
+		!!task.form_definition &&
+		mayDecide &&
+		isAssignee;
 
 	const canCancel = !!task && !isTerminal && perms.has("cancel_cases");
 
@@ -428,6 +439,16 @@ function TaskDetailPageInner() {
 						</div>
 					)}
 
+					{hasChain && (
+						<ApprovalPanel
+							task={task}
+							myUserId={me?.user_id ?? null}
+							canReassign={canReassign}
+							onChanged={loadTask}
+							onError={setError}
+						/>
+					)}
+
 					{/* Response Form (only when the viewer is allowed to submit) */}
 					{canSubmitResponse && (
 						<div className="border border-brand/20 rounded-lg p-5 bg-brand/5">
@@ -449,7 +470,11 @@ function TaskDetailPageInner() {
 								disabled={submitting}
 								className="mt-6 px-6 py-2.5 bg-brand text-black font-semibold text-sm rounded-md hover:bg-brand/90 disabled:opacity-50 transition-colors"
 							>
-								{submitting ? "Submitting..." : "Submit Response"}
+								{submitting
+									? "Submitting..."
+									: hasChain
+										? "Submit for approval"
+										: "Submit Response"}
 							</button>
 						</div>
 					)}
@@ -516,7 +541,7 @@ function TaskDetailPageInner() {
 							) : (
 								<span className="italic">unassigned</span>
 							)}
-							{canReassign && (
+							{canReassign && !inReview && (
 								<>
 									{" · "}
 									<ReassignControl

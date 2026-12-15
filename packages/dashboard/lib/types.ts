@@ -67,6 +67,50 @@ export interface Task {
 	completed_by_display_name: string | null;
 	completed_by_slack_user_id: string | null;
 	completed_via_channel: string | null;
+	/** Review stages after the analyst's decision; null = no chain. */
+	approval_chain: ApprovalStageSpec[] | null;
+	/** 0 = waiting for the analyst; n = waiting for review stage n. */
+	approval_stage: number;
+	/** Bumped each time a reviewer sends the case back. */
+	approval_round: number;
+	/** The analyst's decision while reviewers look at it. */
+	proposed_response: Record<string, unknown> | null;
+	/** The exact action the agent will execute if approved. */
+	action: Record<string, unknown> | null;
+	action_fingerprint: string | null;
+}
+
+export interface ApprovalStageSpec {
+	name?: string;
+	required?: number;
+	role?: string;
+	access_level?: string;
+	pool?: string;
+	emails?: string[];
+}
+
+export type ApprovalVerdict =
+	| "pending"
+	| "submitted"
+	| "approved"
+	| "sent_back"
+	| "rejected"
+	| "superseded";
+
+/** One person's part in a case's approval chain. */
+export interface Approval {
+	id: string;
+	round: number;
+	stage: number;
+	stage_name: string;
+	user_id: string | null;
+	user_label: string | null;
+	verdict: ApprovalVerdict;
+	comment: string | null;
+	proposed_response: Record<string, unknown> | null;
+	decision_fingerprint: string | null;
+	created_at: string;
+	decided_at: string | null;
 }
 
 export type TaskStatus =
@@ -141,6 +185,10 @@ export interface Project {
 	description: string | null;
 	created_at: string;
 	archived_at: string | null;
+	/** Floor on people per case (analyst + approvers); null = none. */
+	min_approvers: number | null;
+	/** Send-backs allowed before a further one rejects the case. */
+	max_send_backs: number;
 	my_permissions: Permission[];
 }
 

@@ -62,6 +62,12 @@ function baseTask(overrides: Partial<Task> = {}): Task {
 		completed_by_display_name: null,
 		completed_by_slack_user_id: null,
 		completed_via_channel: null,
+		approval_chain: null,
+		approval_stage: 0,
+		approval_round: 0,
+		proposed_response: null,
+		action: null,
+		action_fingerprint: null,
 		...overrides,
 	};
 }

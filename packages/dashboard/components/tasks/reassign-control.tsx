@@ -13,17 +13,24 @@ import {
  * Only the assignee can decide a case, so a lead who wants someone
  * else to decide it hands the case over here instead of submitting on
  * their behalf. Candidates are the project's active deciders.
+ *
+ * `loadCandidates` / `assign` override the case-level calls — the
+ * approval panel uses them to reassign one review slot.
  */
 export function ReassignControl({
 	taskId,
 	currentAssigneeId,
 	onReassigned,
 	onError,
+	loadCandidates,
+	assign,
 }: {
 	taskId: string;
 	currentAssigneeId: string | null;
 	onReassigned: () => Promise<void> | void;
 	onError: (message: string) => void;
+	loadCandidates?: () => Promise<AssigneeCandidate[]>;
+	assign?: (userId: string) => Promise<unknown>;
 }) {
 	const [open, setOpen] = useState(false);
 	const [candidates, setCandidates] = useState<AssigneeCandidate[] | null>(null);
@@ -33,10 +40,12 @@ export function ReassignControl({
 	// re-run the fetch effect on every render.
 	const onErrorRef = useRef(onError);
 	onErrorRef.current = onError;
+	const loadRef = useRef(loadCandidates);
+	loadRef.current = loadCandidates;
 
 	useEffect(() => {
 		if (!open || candidates !== null) return;
-		fetchAssigneeCandidates(taskId)
+		(loadRef.current ? loadRef.current() : fetchAssigneeCandidates(taskId))
 			.then((list) => setCandidates(list))
 			.catch((err) => {
 				setCandidates([]);
@@ -52,7 +61,7 @@ export function ReassignControl({
 		if (!selected) return;
 		setSaving(true);
 		try {
-			await reassignTask(taskId, selected);
+			await (assign ? assign(selected) : reassignTask(taskId, selected));
 			setOpen(false);
 			setSelected("");
 			setCandidates(null);

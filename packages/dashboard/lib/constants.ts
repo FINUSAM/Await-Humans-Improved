@@ -75,3 +75,10 @@ export const AGENT_KEY_MAX_NAME_LENGTH = 80;
 /** Error detail the server returns when an embedded form tries to submit
  * while decisions are dashboard-only (AWAITHUMANS_DECISIONS_DASHBOARD_ONLY). */
 export const EMBED_DECISIONS_DASHBOARD_ONLY = "decisions_dashboard_only";
+
+/** Mirrors MAX_APPROVAL_COMMENT_LENGTH in the server constants. */
+export const APPROVAL_COMMENT_MAX_LENGTH = 4000;
+
+/** Mirror the server limits on approval policy (utils/constants.py). */
+export const APPROVERS_PER_CASE_MAX = 10;
+export const SEND_BACKS_MAX = 5;

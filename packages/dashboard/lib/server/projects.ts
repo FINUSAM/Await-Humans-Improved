@@ -48,7 +48,13 @@ export async function createProject(body: {
 
 export async function updateProject(
 	ref: string,
-	body: { name?: string; description?: string | null; archived?: boolean },
+	body: {
+		name?: string;
+		description?: string | null;
+		archived?: boolean;
+		min_approvers?: number;
+		max_send_backs?: number;
+	},
 ): Promise<Project> {
 	return apiFetch<Project>(p(ref), {
 		method: "PATCH",

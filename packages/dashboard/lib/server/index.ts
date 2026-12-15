@@ -7,6 +7,7 @@
 
 export type {
 	AccessLogEntry,
+	Approval,
 	AgentKey,
 	AssigneeCandidate,
 	AuditEntry,
@@ -80,10 +81,14 @@ export {
 	claimTask,
 	completeTask,
 	deleteTask,
+	fetchApprovalCandidates,
+	fetchApprovals,
 	fetchAssigneeCandidates,
 	fetchTask,
 	fetchTasks,
+	reassignApproval,
 	reassignTask,
+	reviewTask,
 } from "./tasks";
 export {
 	clearUserPassword,

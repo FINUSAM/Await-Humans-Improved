@@ -2,7 +2,13 @@
  * Task CRUD — list, fetch, complete, cancel.
  */
 
-import type { AssigneeCandidate, CompleteTaskRequest, Task, TaskStatus } from "@/lib/types";
+import type {
+	Approval,
+	AssigneeCandidate,
+	CompleteTaskRequest,
+	Task,
+	TaskStatus,
+} from "@/lib/types";
 import { apiFetch } from "./client";
 
 export async function fetchTasks(params?: {
@@ -71,6 +77,44 @@ export async function reassignTask(taskId: string, userId: string): Promise<Task
 		method: "POST",
 		body: JSON.stringify({ user_id: userId }),
 	});
+}
+
+/** Everyone's part in the case's approval chain, oldest first. */
+export async function fetchApprovals(taskId: string): Promise<Approval[]> {
+	return apiFetch<Approval[]>(`/api/tasks/${encodeURIComponent(taskId)}/approvals`);
+}
+
+/** Approve the analyst's decision, or send it back with a comment. */
+export async function reviewTask(
+	taskId: string,
+	verdict: "approve" | "send_back",
+	comment: string | null,
+): Promise<Task> {
+	return apiFetch<Task>(`/api/tasks/${encodeURIComponent(taskId)}/review`, {
+		method: "POST",
+		body: JSON.stringify({ verdict, comment }),
+	});
+}
+
+/** People who may take an open review slot (needs `reassign_cases`). */
+export async function fetchApprovalCandidates(
+	taskId: string,
+	slotId: string,
+): Promise<AssigneeCandidate[]> {
+	return apiFetch<AssigneeCandidate[]>(
+		`/api/tasks/${encodeURIComponent(taskId)}/approvals/${encodeURIComponent(slotId)}/candidates`,
+	);
+}
+
+export async function reassignApproval(
+	taskId: string,
+	slotId: string,
+	userId: string,
+): Promise<Approval> {
+	return apiFetch<Approval>(
+		`/api/tasks/${encodeURIComponent(taskId)}/approvals/${encodeURIComponent(slotId)}/reassign`,
+		{ method: "POST", body: JSON.stringify({ user_id: userId }) },
+	);
 }
 
 export async function deleteTask(taskId: string): Promise<void> {
