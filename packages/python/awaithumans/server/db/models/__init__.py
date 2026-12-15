@@ -21,6 +21,7 @@ from awaithumans.server.db.models.service_api_key import ServiceAPIKey
 from awaithumans.server.db.models.slack_installation import SlackInstallation
 from awaithumans.server.db.models.slack_task_message import SlackTaskMessage
 from awaithumans.server.db.models.task import Task
+from awaithumans.server.db.models.task_approval import TaskApproval
 from awaithumans.server.db.models.user import User
 from awaithumans.server.db.models.webhook_delivery import (
     WebhookDelivery,
@@ -41,6 +42,7 @@ __all__ = [
     "SlackInstallation",
     "SlackTaskMessage",
     "Task",
+    "TaskApproval",
     "TaskStatus",
     "User",
     "WebhookDelivery",

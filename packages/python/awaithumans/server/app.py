@@ -49,6 +49,7 @@ from awaithumans.server.routes import (
     slack,
     stats,
     status,
+    task_approvals,
     task_assignment,
     tasks,
     users,
@@ -449,6 +450,7 @@ def create_app(*, serve_dashboard: bool = True) -> FastAPI:
     app.include_router(stats.router, prefix="/api")
     app.include_router(tasks.router, prefix="/api")
     app.include_router(task_assignment.router, prefix="/api")
+    app.include_router(task_approvals.router, prefix="/api")
     app.include_router(health.router, prefix="/api")
     app.include_router(version.router, prefix="/api")
     app.include_router(slack.router, prefix="/api")

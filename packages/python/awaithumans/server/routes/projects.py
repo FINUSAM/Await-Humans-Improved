@@ -146,6 +146,15 @@ async def update_project_route(
         project = await project_service.update_project(
             session, project, name=body.name, description=body.description, actor=caller.actor
         )
+    if body.changes_policy():
+        await manager_scope(session, caller, project.id, Permission.CONFIGURE_PROJECT)
+        project = await project_service.update_approval_policy(
+            session,
+            project,
+            min_approvers=body.min_approvers,
+            max_send_backs=body.max_send_backs,
+            actor=caller.actor,
+        )
     return _project(project, await caller_permissions(session, caller, project.id))
 
 

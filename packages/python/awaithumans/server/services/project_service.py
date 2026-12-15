@@ -162,6 +162,36 @@ async def update_project(
     return project
 
 
+async def update_approval_policy(
+    session: AsyncSession,
+    project: Project,
+    *,
+    min_approvers: int | None,
+    max_send_backs: int | None,
+    actor: Actor,
+) -> Project:
+    """Set the floor on people per case (0/1 clears it) and the send-back
+    limit. Applies to cases created after the change."""
+    before = {"min_approvers": project.min_approvers, "max_send_backs": project.max_send_backs}
+    if min_approvers is not None:
+        project.min_approvers = min_approvers if min_approvers > 1 else None
+    if max_send_backs is not None:
+        project.max_send_backs = max_send_backs
+    project.updated_at = datetime.now(timezone.utc)
+    session.add(project)
+    access_log_service.record(
+        session,
+        actor=actor,
+        action="approval_policy_updated",
+        project_id=project.id,
+        before=before,
+        after={"min_approvers": project.min_approvers, "max_send_backs": project.max_send_backs},
+    )
+    await session.commit()
+    await session.refresh(project)
+    return project
+
+
 async def set_archived(
     session: AsyncSession, project: Project, *, archived: bool, actor: Actor
 ) -> Project:

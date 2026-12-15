@@ -9,9 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from sqlalchemy import false, or_
+from sqlalchemy import false, or_, select
 
-from awaithumans.server.db.models import Task
+from awaithumans.server.db.models import Task, TaskApproval
 
 Q = TypeVar("Q", bound=Any)
 
@@ -25,6 +25,8 @@ class TaskScope:
     unrestricted: bool = False
     project_ids: tuple[str, ...] = ()
     assigned_user_id: str | None = None
+    # Also show cases waiting on this user's approval.
+    approver_user_id: str | None = None
     agent_key_id: str | None = None
 
 
@@ -40,6 +42,15 @@ def apply_scope(query: Q, scope: TaskScope | None) -> Q:
         conditions.append(Task.project_id.in_(scope.project_ids))  # type: ignore[union-attr]
     if scope.assigned_user_id is not None:
         conditions.append(Task.assigned_to_user_id == scope.assigned_user_id)
+    if scope.approver_user_id is not None:
+        conditions.append(
+            Task.id.in_(  # type: ignore[attr-defined]
+                select(TaskApproval.task_id).where(
+                    TaskApproval.user_id == scope.approver_user_id,
+                    TaskApproval.verdict == "pending",
+                )
+            )
+        )
     query = query.where(or_(*conditions)) if conditions else query.where(false())
     if scope.agent_key_id is not None:
         query = query.where(Task.created_by_agent_key_id == scope.agent_key_id)

@@ -18,10 +18,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaithumans.server.db.models import AuditEntry, Task, TaskStatus, User
+from awaithumans.server.services import approval_service
+from awaithumans.server.services.approval_chain import action_fingerprint, normalize_chain
 from awaithumans.server.services.exceptions import (
     TaskAlreadyClaimedError,
     TaskAlreadyExistsError,
     TaskAlreadyTerminalError,
+    TaskAwaitingApprovalError,
     TaskNotAssignedToCallerError,
     TaskNotFoundError,
 )
@@ -61,6 +64,8 @@ async def create_task(
     redact_response_after_submit: bool = False,
     project_id: str | None = None,
     created_by_agent_key_id: str | None = None,
+    approvals: list[dict[str, Any]] | None = None,
+    action: dict[str, Any] | None = None,
 ) -> tuple[Task, bool]:
     """Create a new task, or return the existing one if idempotency key matches.
 
@@ -89,6 +94,9 @@ async def create_task(
 
     if project_id is None:
         project_id = (await ensure_default_project(session)).id
+    approval_chain = await approval_service.check_chain_for_project(
+        session, project_id, normalize_chain(approvals)
+    )
 
     # Route: resolve assign_to -> a specific user (or None for unassigned).
     # The router bumps last_assigned_at on the picked user within this
@@ -129,6 +137,9 @@ async def create_task(
         task_metadata=task_metadata,
         initial_response=initial_response,
         redact_response_after_submit=redact_response_after_submit,
+        approval_chain=approval_chain,
+        action=action,
+        action_fingerprint=action_fingerprint(action),
         status=TaskStatus.CREATED,
         created_at=now,
         updated_at=now,
@@ -399,6 +410,8 @@ async def complete_task(
         raise TaskAlreadyTerminalError(task_id, task.status)
     if assignee_user_id is not None and task.assigned_to_user_id != assignee_user_id:
         raise TaskNotAssignedToCallerError(task_id)
+    if task.approval_chain and task.approval_stage != 0:
+        raise TaskAwaitingApprovalError(task_id)
 
     verifier_outcome: VerifierOutcome | None = None
     final_response = response
@@ -453,6 +466,19 @@ async def complete_task(
         update_values["verifier_result"] = verifier_outcome.result.model_dump()
         update_values["verification_attempt"] = verifier_outcome.new_attempt
 
+    # Approval chain: an accepted decision goes to the review stages
+    # instead of completing the case (see services/approval_service.py).
+    to_review = bool(task.approval_chain) and target_status == TaskStatus.COMPLETED
+    if to_review:
+        target_status = TaskStatus.SUBMITTED
+        update_values.pop("completed_at", None)
+        update_values.update(
+            status=TaskStatus.SUBMITTED,
+            response=None,
+            proposed_response=final_response,
+            approval_stage=1,
+        )
+
     # Atomic update — only succeeds if status is still non-terminal.
     # Note: verification can take seconds (LLM call) before we get here;
     # if the task got cancelled / timed-out during the verifier call,
@@ -464,6 +490,8 @@ async def complete_task(
     )
     if assignee_user_id is not None:
         stmt = stmt.where(Task.assigned_to_user_id == assignee_user_id)
+    if task.approval_chain:
+        stmt = stmt.where(Task.approval_stage == 0)
     result = await session.execute(stmt.values(**update_values))
 
     if result.rowcount == 0:
@@ -477,7 +505,9 @@ async def complete_task(
     # Audit entry — one per submission. When the verifier rejected,
     # we record the rejection action AND the reason so the audit trail
     # tells the full story without joining against verifier_result.
-    audit_action = audit_action_for(target_status, verifier_outcome)
+    audit_action = (
+        "submitted_for_approval" if to_review else audit_action_for(target_status, verifier_outcome)
+    )
     audit_extra: dict[str, Any] = {}
     # Honour `redact_payload` here too — the audit trail is operator-
     # facing but ends up in logs, exports, and the dashboard. When the
@@ -509,6 +539,10 @@ async def complete_task(
         extra_data=audit_extra or None,
     )
     session.add(audit)
+    if to_review:
+        await approval_service.record_submission(
+            session, task, proposed_response=final_response, user_id=completed_by_user_id
+        )
     await session.commit()
 
     await session.refresh(task)

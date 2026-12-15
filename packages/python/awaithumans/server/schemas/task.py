@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field, field_serializer
 
 from awaithumans.server.schemas._datetime import utc_iso
-from awaithumans.types import TaskStatus
+from awaithumans.types import ApprovalStage, TaskStatus
 from awaithumans.utils.constants import MAX_TIMEOUT_SECONDS, MIN_TIMEOUT_SECONDS
 
 
@@ -29,6 +29,14 @@ class CreateTaskRequest(BaseModel):
     verifier_config: dict[str, Any] | None = None
     redact_payload: bool = False
     callback_url: str | None = None
+    # Review stages after the assignee's decision. Each needs `required`
+    # distinct approvers; nobody acts in two stages. None → the
+    # assignee's decision is final (subject to the project's minimum).
+    approvals: list[ApprovalStage] | None = None
+    # The exact action the agent will execute if approved. Stored
+    # unchanged and fingerprinted; every approval records the
+    # fingerprint of the action + decision it approved.
+    action: dict[str, Any] | None = None
     # Optional caller-supplied context shown to reviewers verbatim
     # in Slack + on the dashboard. Free-form key-value strings —
     # nested structures are rejected here so the rendering surfaces
@@ -136,6 +144,13 @@ class TaskResponse(BaseModel):
     completed_by_display_name: str | None = None
     completed_by_slack_user_id: str | None = None
     completed_via_channel: str | None = None
+    # Approval chain — see docs/self-hosting/approval-chains.
+    approval_chain: list[dict[str, Any]] | None = None
+    approval_stage: int = 0
+    approval_round: int = 0
+    proposed_response: dict[str, Any] | None = None
+    action: dict[str, Any] | None = None
+    action_fingerprint: str | None = None
 
     model_config = {"from_attributes": True}
 

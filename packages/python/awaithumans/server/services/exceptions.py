@@ -460,3 +460,65 @@ class ReassignTargetNotEligibleError(ServiceError):
             f"User '{user_id}' can't be assigned this case: they must be an active member "
             "of the case's project with the decide_cases permission."
         )
+
+
+class InvalidApprovalChainError(ServiceError):
+    """The agent's `approvals` list is malformed."""
+
+    status_code = 422
+    error_code = "INVALID_APPROVAL_CHAIN"
+    docs_path = "invalid-approval-chain"
+
+
+class ApprovalChainBelowMinimumError(ServiceError):
+    """The project requires more people per case than the agent asked for."""
+
+    status_code = 422
+    error_code = "APPROVAL_CHAIN_BELOW_PROJECT_MINIMUM"
+    docs_path = "approval-chain-below-project-minimum"
+
+    def __init__(self, project_slug: str, minimum: int, requested: int) -> None:
+        self.minimum = minimum
+        self.requested = requested
+        super().__init__(
+            f"Project '{project_slug}' requires at least {minimum} people to decide each case "
+            f"(the analyst plus approvers); this request has {requested}. Add review stages "
+            "with `approvals=[...]`."
+        )
+
+
+class TaskAwaitingApprovalError(ServiceError):
+    """The analyst's decision is with reviewers; it can't be re-submitted now."""
+
+    status_code = 409
+    error_code = "TASK_AWAITING_APPROVAL"
+    docs_path = "task-awaiting-approval"
+
+    def __init__(self, task_id: str) -> None:
+        self.task_id = task_id
+        super().__init__(
+            f"Task '{task_id}' is waiting for approvals. Reviewers approve it or send it back."
+        )
+
+
+class NoPendingApprovalError(ServiceError):
+    """The caller has no open review slot at the case's current stage."""
+
+    status_code = 403
+    error_code = "NO_PENDING_APPROVAL"
+    docs_path = "no-pending-approval"
+
+    def __init__(self, task_id: str) -> None:
+        self.task_id = task_id
+        super().__init__(
+            f"You have no approval waiting on task '{task_id}' at its current stage."
+        )
+
+
+class SendBackCommentRequiredError(ServiceError):
+    status_code = 422
+    error_code = "SEND_BACK_COMMENT_REQUIRED"
+    docs_path = "send-back-comment-required"
+
+    def __init__(self) -> None:
+        super().__init__("Sending a case back needs a comment telling the analyst why.")

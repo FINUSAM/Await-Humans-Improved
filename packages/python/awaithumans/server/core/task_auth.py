@@ -7,9 +7,12 @@
 | complete | no           | no                | assignee AND `decide_cases`                   |
 | claim    | no identity  | no                | `decide_cases`                                |
 | reassign | no           | no                | `reassign_cases`                              |
+| review   | no           | no                | holder of the pending approval slot**         |
 | cancel   | yes          | own cases         | `cancel_cases`                                |
 
 *assignee = assigned to the caller AND they still hold `decide_cases`.
+ Reviewers in a case's approval chain count as assignees for reading.
+**and still holding `decide_cases`; the service checks the slot.
 
 Decisions are made only by the person the case is assigned to. Tokens
 (admin or agent) can raise, track and cancel cases but never decide
@@ -32,6 +35,7 @@ from awaithumans.server.core.caller import Caller, resolve_caller
 from awaithumans.server.core.permissions import Permission
 from awaithumans.server.core.project_auth import caller_permissions
 from awaithumans.server.db.models import Task
+from awaithumans.server.services.approval_service import has_approval_role
 from awaithumans.server.services.membership_service import project_ids_with_permission
 from awaithumans.server.services.task_scope import TaskScope
 
@@ -54,10 +58,19 @@ def _is_assignee(caller: Caller, task: Task) -> bool:
     return caller.user_id is not None and task.assigned_to_user_id == caller.user_id
 
 
-def _active_assignee(caller: Caller, task: Task, perms: frozenset[Permission]) -> bool:
-    """Assignees see their own case only while they can still decide it in
-    that project — removing someone from a project revokes it."""
-    return _is_assignee(caller, task) and Permission.DECIDE_CASES in perms
+async def _active_assignee(
+    session: AsyncSession, caller: Caller, task: Task, perms: frozenset[Permission]
+) -> bool:
+    """Assignees — and reviewers in the case's approval chain — see the
+    case only while they can still decide in that project; removing
+    someone from a project revokes it."""
+    if Permission.DECIDE_CASES not in perms or caller.user_id is None:
+        return False
+    if _is_assignee(caller, task):
+        return True
+    return bool(task.approval_chain) and await has_approval_role(
+        session, task_id=task.id, user_id=caller.user_id
+    )
 
 
 async def _perms(session: AsyncSession, caller: Caller, task: Task) -> frozenset[Permission]:
@@ -74,7 +87,7 @@ async def require_task_read(request: Request, session: AsyncSession, task: Task)
         if caller.is_platform_auditor:
             return caller
         perms = await _perms(session, caller, task)
-        if Permission.VIEW_CASES in perms or _active_assignee(caller, task, perms):
+        if Permission.VIEW_CASES in perms or await _active_assignee(session, caller, task, perms):
             return caller
     raise _deny()
 
@@ -87,7 +100,7 @@ async def require_task_audit(request: Request, session: AsyncSession, task: Task
         if caller.is_platform_auditor:
             return caller
         perms = await _perms(session, caller, task)
-        if Permission.VIEW_AUDIT in perms or _active_assignee(caller, task, perms):
+        if Permission.VIEW_AUDIT in perms or await _active_assignee(session, caller, task, perms):
             return caller
     raise _deny()
 
@@ -128,6 +141,20 @@ async def require_task_claim(request: Request, session: AsyncSession, task: Task
     return caller
 
 
+async def require_task_review(request: Request, session: AsyncSession, task: Task) -> Caller:
+    """A signed-in reviewer who can still decide in the case's project.
+    Whether they hold a pending slot is checked by approval_service."""
+    caller = await resolve_caller(request, session)
+    if caller.kind != "user":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Approvals are given by people in the dashboard, not by API tokens.",
+        )
+    if Permission.DECIDE_CASES not in await _perms(session, caller, task):
+        raise _deny()
+    return caller
+
+
 async def require_task_reassign(request: Request, session: AsyncSession, task: Task) -> Caller:
     caller = await resolve_caller(request, session)
     if caller.kind == "user" and Permission.REASSIGN_CASES in await _perms(session, caller, task):
@@ -158,7 +185,9 @@ async def task_list_scope(request: Request, session: AsyncSession) -> TaskScope:
     ids = await project_ids_with_permission(
         session, user_id=caller.user_id, permission=Permission.VIEW_CASES
     )
-    return TaskScope(project_ids=tuple(ids), assigned_user_id=caller.user_id)
+    return TaskScope(
+        project_ids=tuple(ids), assigned_user_id=caller.user_id, approver_user_id=caller.user_id
+    )
 
 
 # ─── Platform-level (non-task) helpers ───────────────────────────────

@@ -7,6 +7,7 @@ from datetime import datetime
 from sqlmodel import Field, SQLModel
 
 from awaithumans.server.db.models.base import new_id, tz_timestamp_column, utc_now
+from awaithumans.utils.constants import DEFAULT_MAX_SEND_BACKS
 
 
 class Project(SQLModel, table=True):
@@ -22,3 +23,8 @@ class Project(SQLModel, table=True):
     # Archived projects keep their data and history but accept no new
     # cases and no new agent keys.
     archived_at: datetime | None = Field(default=None, sa_column=tz_timestamp_column(nullable=True))
+    # Approval policy. `min_approvers` is a floor on the number of
+    # people (analyst + reviewers) every case in the project needs,
+    # whatever the agent asks for; None → no floor.
+    min_approvers: int | None = Field(default=None)
+    max_send_backs: int = Field(default=DEFAULT_MAX_SEND_BACKS)

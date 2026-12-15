@@ -62,6 +62,7 @@ from awaithumans.errors import (
 )
 from awaithumans.instance import AwaitHumans, get_default_client, set_default_client
 from awaithumans.types import (
+    ApprovalStage,
     AssignTo,
     AwaitHumanOptions,
     HumanIdentity,
@@ -170,6 +171,7 @@ __all__ = [
     "embed_token_sync",
     "EmbedTokenResult",
     # core types
+    "ApprovalStage",
     "AssignTo",
     "AwaitHumanOptions",
     "HumanIdentity",

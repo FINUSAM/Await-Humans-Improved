@@ -64,12 +64,6 @@ from awaithumans.server.db.models import (
     WebhookDelivery,
     WebhookDeliveryStatus,
 )
-from awaithumans.utils.constants import (
-    WEBHOOK_DELIVERY_TIMEOUT_SECONDS,
-    WEBHOOK_RETRY_BACKOFF_SECONDS,
-    WEBHOOK_RETRY_MAX_AGE_SECONDS,
-    WEBHOOK_SIGNATURE_HEADER,
-)
 
 # HMAC primitives moved to a server-package-free module (PR #71) so
 # the durable adapters can verify callbacks without pulling in
@@ -77,15 +71,27 @@ from awaithumans.utils.constants import (
 # backward compat — every existing caller still does
 # `from awaithumans.server.services.webhook_dispatch import sign_body`
 # and that continues to work.
+from awaithumans.server.services import approval_service
+from awaithumans.utils.constants import (
+    WEBHOOK_DELIVERY_TIMEOUT_SECONDS,
+    WEBHOOK_RETRY_BACKOFF_SECONDS,
+    WEBHOOK_RETRY_MAX_AGE_SECONDS,
+    WEBHOOK_SIGNATURE_HEADER,
+)
 from awaithumans.utils.webhook_signing import sign_body, verify_signature  # noqa: F401
 
 logger = logging.getLogger("awaithumans.server.services.webhook_dispatch")
 
 
-def _build_payload(task: Task) -> dict[str, Any]:
+def _build_payload(task: Task, approvals: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The JSON body the receiver gets. Designed to be self-contained
     so the receiver doesn't need a second round-trip to figure out
-    what happened."""
+    what happened.
+
+    For cases with an approval chain, `approvals` lists every decided
+    verdict with its `decision_fingerprint`; the receiver recomputes
+    sha256(canonical({"action": action, "response": response})) and
+    checks it matches before executing the action."""
     return {
         "task_id": task.id,
         "idempotency_key": task.idempotency_key,
@@ -96,6 +102,9 @@ def _build_payload(task: Task) -> dict[str, Any]:
         "completed_by_email": task.completed_by_email,
         "completed_via_channel": task.completed_via_channel,
         "verification_attempt": task.verification_attempt,
+        "action": task.action,
+        "action_fingerprint": task.action_fingerprint,
+        "approvals": approvals,
     }
 
 
@@ -134,7 +143,23 @@ async def enqueue_completion_webhook(session: AsyncSession, task: Task) -> None:
     if not task.callback_url:
         return
 
-    body = json.dumps(_build_payload(task), separators=(",", ":")).encode()
+    approvals = None
+    if task.approval_chain:
+        rows = await approval_service.list_approvals(session, task.id)
+        approvals = [
+            {
+                "round": r.round,
+                "stage": r.stage,
+                "user_id": r.user_id,
+                "verdict": r.verdict,
+                "comment": r.comment,
+                "decision_fingerprint": r.decision_fingerprint,
+                "decided_at": r.decided_at.isoformat() if r.decided_at else None,
+            }
+            for r in rows
+            if r.verdict not in ("pending", "superseded")
+        ]
+    body = json.dumps(_build_payload(task, approvals), separators=(",", ":")).encode()
     delivery = WebhookDelivery(
         task_id=task.id,
         url=task.callback_url,

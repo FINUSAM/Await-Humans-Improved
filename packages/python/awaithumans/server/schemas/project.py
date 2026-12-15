@@ -11,6 +11,9 @@ from awaithumans.server.core.permissions import Permission, Preset
 from awaithumans.server.schemas._datetime import utc_iso
 from awaithumans.utils.constants import (
     AGENT_KEY_MAX_NAME_LENGTH,
+    DEFAULT_MAX_SEND_BACKS,
+    MAX_APPROVERS_PER_CASE,
+    MAX_SEND_BACKS_LIMIT,
     PROJECT_NAME_MAX_LENGTH,
     PROJECT_SLUG_MAX_LENGTH,
 )
@@ -43,6 +46,10 @@ class ProjectResponse(_Timestamps):
     description: str | None = None
     created_at: datetime
     archived_at: datetime | None = None
+    # Approval policy: a floor on people per case (None → none) and how
+    # many send-backs before a rejection closes the case.
+    min_approvers: int | None = None
+    max_send_backs: int = DEFAULT_MAX_SEND_BACKS
     my_permissions: list[Permission] = Field(default_factory=list)
 
 
@@ -59,6 +66,12 @@ class UpdateProjectRequest(BaseModel):
     name: str | None = Field(default=None, max_length=PROJECT_NAME_MAX_LENGTH)
     description: str | None = None
     archived: bool | None = None
+    # 0 or 1 clears the floor (every case already has one decider).
+    min_approvers: int | None = Field(default=None, ge=0, le=MAX_APPROVERS_PER_CASE)
+    max_send_backs: int | None = Field(default=None, ge=0, le=MAX_SEND_BACKS_LIMIT)
+
+    def changes_policy(self) -> bool:
+        return self.min_approvers is not None or self.max_send_backs is not None
 
 
 # ─── Members ─────────────────────────────────────────────────────────

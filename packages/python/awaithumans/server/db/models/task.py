@@ -166,6 +166,22 @@ class Task(SQLModel, table=True):
     completed_by_user_id: str | None = Field(default=None, index=True)
     completed_via_channel: str | None = Field(default=None)
 
+    # ── Approval chain (see db/models/task_approval.py) ──────────────
+    # Review stages after the analyst's decision, as sent by the agent
+    # (list of ApprovalStage dicts). None → the analyst's decision is final.
+    approval_chain: list[dict[str, Any]] | None = Field(sa_column=Column(JSON), default=None)
+    # 0 = waiting for the analyst; n = waiting for review stage n.
+    approval_stage: int = Field(default=0)
+    # Bumped on every send-back.
+    approval_round: int = Field(default=0)
+    # The analyst's decision while reviewers look at it; becomes
+    # `response` when the last stage approves.
+    proposed_response: dict[str, Any] | None = Field(sa_column=Column(JSON), default=None)
+    # The exact action the agent will take if approved (immutable), and
+    # the SHA-256 of its canonical JSON.
+    action: dict[str, Any] | None = Field(sa_column=Column(JSON), default=None)
+    action_fingerprint: str | None = Field(default=None, max_length=64)
+
     __table_args__ = (
         Index(
             "ix_tasks_active_idempotency_key",

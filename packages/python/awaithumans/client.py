@@ -7,7 +7,7 @@ import hashlib
 import json
 import logging
 import sys
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import BaseModel
 
@@ -27,7 +27,7 @@ from awaithumans.errors import (
     VerificationExhaustedError,
 )
 from awaithumans.forms import extract_form
-from awaithumans.types import MarketplaceAssignment, VerifierConfig
+from awaithumans.types import ApprovalStage, MarketplaceAssignment, VerifierConfig
 from awaithumans.utils.constants import (
     MAX_TIMEOUT_SECONDS,
     MIN_TIMEOUT_SECONDS,
@@ -103,11 +103,19 @@ async def await_human(
     idempotency_key: str | None = None,
     redact_payload: bool = False,
     task_metadata: dict[str, str] | None = None,
+    approvals: list[ApprovalStage] | None = None,
+    action: dict[str, Any] | None = None,
     server_url: str | None = None,
     api_key: str | None = None,
 ) -> T:
     """
     Delegate a task to a human and await the result (async).
+
+    `approvals` adds review stages after the assignee's decision, e.g.
+    `[ApprovalStage(name="Lead", required=1, role="lead")]`; the call
+    returns only once every stage has approved. `action` is the exact
+    action you will execute if approved; it is stored unchanged and
+    every approval records a fingerprint of it.
 
     Direct mode: creates a task on the server, then long-polls until the
     human completes it or the timeout expires.
@@ -181,6 +189,10 @@ async def await_human(
             "verifier_config": verifier.model_dump() if verifier else None,
             "redact_payload": redact_payload,
             "task_metadata": task_metadata,
+            "approvals": (
+                [s.model_dump(exclude_none=True) for s in approvals] if approvals else None
+            ),
+            "action": action,
         }
 
         try:
@@ -281,6 +293,9 @@ def await_human_sync(
     verifier: VerifierConfig | None = None,
     idempotency_key: str | None = None,
     redact_payload: bool = False,
+    task_metadata: dict[str, str] | None = None,
+    approvals: list[ApprovalStage] | None = None,
+    action: dict[str, Any] | None = None,
     server_url: str | None = None,
     api_key: str | None = None,
 ) -> T:
@@ -302,6 +317,9 @@ def await_human_sync(
             verifier=verifier,
             idempotency_key=idempotency_key,
             redact_payload=redact_payload,
+            task_metadata=task_metadata,
+            approvals=approvals,
+            action=action,
             server_url=server_url,
             api_key=api_key,
         )

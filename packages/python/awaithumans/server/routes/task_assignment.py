@@ -30,7 +30,7 @@ async def assignee_candidates_route(
         return []
     return [
         AssigneeCandidate(user_id=u.id, email=u.email, display_name=u.display_name)
-        for u in await eligible_assignees(session, task.project_id)
+        for u in await eligible_assignees(session, task)
     ]
 
 

@@ -415,3 +415,18 @@ AGENT_KEY_MAX_NAME_LENGTH = 80
 AGENT_KEY_LAST_USED_TOUCH_SECONDS = 60
 MEMBER_CANDIDATE_SEARCH_LIMIT = 20
 ACCESS_LOG_PAGE_MAX = 200
+
+# ─── Approval chains ─────────────────────────────────────────────────────
+# An approval chain is the analyst's decision (stage 0) followed by up to
+# MAX_APPROVAL_STAGES review stages, each needing 1..MAX_APPROVALS_PER_STAGE
+# distinct approvers.
+MAX_APPROVAL_STAGES = 3
+MAX_APPROVALS_PER_STAGE = 3
+# How many times a later stage may send a case back to the analyst
+# before a further rejection closes it (project setting; this is the
+# default and the upper bound).
+DEFAULT_MAX_SEND_BACKS = 2
+MAX_SEND_BACKS_LIMIT = 5
+MAX_APPROVAL_COMMENT_LENGTH = 4000
+# The most people a chain can involve: the analyst + every review slot.
+MAX_APPROVERS_PER_CASE = 1 + MAX_APPROVAL_STAGES * MAX_APPROVALS_PER_STAGE
