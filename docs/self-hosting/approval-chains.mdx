@@ -1,0 +1,131 @@
+---
+title: "Approval chains"
+description: "Require one, two or more people to sign off on a case after the analyst decides. The agent chooses the chain; the project sets the floor."
+---
+
+Some actions are too consequential for one person: blocking an account,
+reversing a large payment. An approval chain adds review stages after the
+analyst's decision. The agent only gets an answer once every stage has
+approved.
+
+## How a case moves
+
+1. **The analyst decides.** The case's assignee fills in the decision form
+   in the dashboard, as in [Who decides a case](/self-hosting/decisions).
+   With a chain, their decision doesn't finish the case: it goes to review
+   (status `submitted`).
+2. **Each stage approves.** Every stage needs `required` distinct people.
+   They're picked from the project's members that match the stage (least
+   recently assigned first). Each sees the action, the analyst's decision
+   and its history, and chooses **Approve** or **Send back** (with a
+   comment).
+3. **The last approval completes the case.** The agent receives the
+   analyst's decision as `response`.
+
+**Send back** returns the case to the same analyst with the reviewer's
+comment. They decide again and it goes back through the stages, to the same
+reviewers where possible. Each project has a send-back limit (default 2).
+Once it's reached, the reviewer's button reads **Reject (final)**: the case
+is cancelled and the agent executes nothing.
+
+### Rules
+
+- Nobody acts in two stages of one case. The analyst can't approve their own
+  decision, and a stage-1 approver can't also be stage 2.
+- Only the person a review slot is assigned to can act on it. Leads with
+  `reassign_cases` can give an open slot to another eligible member.
+- Tokens never approve. Agents and the admin token get `403` on
+  `/review`.
+- A case that times out during review is `timed_out`: nothing is executed.
+
+## Asking for a chain from the agent
+
+```python
+from awaithumans import ApprovalStage, await_human
+
+decision = await await_human(
+    task="Block account for suspicious points redemption?",
+    payload_schema=Flag,
+    payload=flag,
+    response_schema=Decision,
+    timeout_seconds=4 * 3600,
+    assign_to=RoleAssignment(role="analyst"),
+    approvals=[
+        ApprovalStage(name="Lead sign-off", required=1, role="lead"),
+    ],
+    action={"type": "block_account", "account_id": flag.account_id},
+)
+```
+
+```typescript
+const decision = await awaitHuman({
+	task: "Block account for suspicious points redemption?",
+	payloadSchema: Flag,
+	payload: flag,
+	responseSchema: Decision,
+	timeoutMs: 4 * 60 * 60 * 1000,
+	assignTo: { role: "analyst" },
+	approvals: [{ name: "Lead sign-off", required: 1, role: "lead" }],
+	action: { type: "block_account", accountId: flag.accountId },
+});
+```
+
+Each stage takes the same labels as `assign_to`: `role`, `access_level`,
+`pool`, or a list of `emails`. A stage with no labels can go to any project
+member who can decide cases. Limits: up to 3 stages, up to 3 approvers per
+stage.
+
+The agent decides the chain per case: one lead for a medium-risk flag, two
+leads for a high one, none for a low one.
+
+## The project's minimum
+
+A project can set **Minimum people per case** (Project → Settings →
+Approval policy, needs `configure_project`). It counts the analyst plus every
+approver. A case asking for fewer is refused with `422
+APPROVAL_CHAIN_BELOW_PROJECT_MINIMUM`. Empty means no minimum. The agent
+still chooses the chain; the project only stops it going below the floor,
+which protects against a bug or a manipulated input making an agent ask for
+too little review.
+
+The same screen sets the send-back limit (0–5). Both apply to cases created
+after the change.
+
+## Proving what was approved
+
+`action` is stored exactly as sent, and every verdict records a
+**decision fingerprint**:
+
+```
+decision_fingerprint = sha256(canonical_json({"action": action, "response": response}))
+```
+
+`canonical_json` sorts keys, has no whitespace (`","` and `":"`) and keeps
+non-ASCII characters as UTF-8. The completion webhook includes `action`,
+`action_fingerprint` and `approvals` (every verdict with its fingerprint).
+Before executing, the agent can recompute the fingerprint from the `action`
+it sent and the `response` it got, and check it matches the final
+approvals. A decision changed after approval won't match.
+
+## API
+
+| Method | Path | Who |
+|---|---|---|
+| `GET` | `/api/tasks/{id}/approvals` | anyone who can read the case |
+| `POST` | `/api/tasks/{id}/review` | the reviewer holding the open slot |
+| `GET` | `/api/tasks/{id}/approvals/{slot}/candidates` | `reassign_cases` |
+| `POST` | `/api/tasks/{id}/approvals/{slot}/reassign` | `reassign_cases` |
+
+`POST /review` takes `{"verdict": "approve" | "send_back", "comment": "..."}`.
+A comment is required to send back.
+
+New error codes: `INVALID_APPROVAL_CHAIN` (422),
+`APPROVAL_CHAIN_BELOW_PROJECT_MINIMUM` (422), `TASK_AWAITING_APPROVAL`
+(409, the analyst can't resubmit or be swapped while reviewers decide),
+`NO_PENDING_APPROVAL` (403), `SEND_BACK_COMMENT_REQUIRED` (422).
+
+## Not yet
+
+- Reviewers aren't notified by Slack or email yet. They find the case in
+  their task list in the dashboard. Notifications and reminders come with
+  escalation.
