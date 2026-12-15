@@ -10,6 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from awaithumans.server.channels.case_alerts import alert_user, send_alerts
 from awaithumans.server.channels.slack.post_completion import update_slack_messages_for_task
 from awaithumans.server.core.task_auth import (
     require_task_read,
@@ -25,8 +26,9 @@ from awaithumans.server.schemas.approval import (
     ReassignApprovalRequest,
     ReviewRequest,
 )
-from awaithumans.server.services import approval_service
+from awaithumans.server.services import approval_service, escalation_service
 from awaithumans.server.services.approval_chain import stage_label
+from awaithumans.server.services.escalation_service import REVIEW, SENT_BACK
 from awaithumans.server.services.exceptions import NoPendingApprovalError
 from awaithumans.server.services.task_service import get_task
 from awaithumans.server.services.webhook_dispatch import enqueue_completion_webhook
@@ -88,8 +90,10 @@ async def review_route(
     session: AsyncSession = Depends(get_session),
 ) -> TaskResponse:
     """Approve the analyst's decision or send it back to them."""
-    caller = await require_task_review(request, session, await get_task(session, task_id))
+    before = await get_task(session, task_id)
+    caller = await require_task_review(request, session, before)
     assert caller.user_id is not None  # require_task_review only admits users
+    stage_before, round_before = before.approval_stage, before.approval_round
     task = await approval_service.review(
         session,
         task_id=task_id,
@@ -101,6 +105,12 @@ async def review_route(
     if task.status in TERMINAL_STATUSES_SET:
         await enqueue_completion_webhook(session, task)
         background_tasks.add_task(update_slack_messages_for_task, task.id)
+    elif (task.approval_stage, task.approval_round) != (stage_before, round_before):
+        # Moved on: the next stage's approvers, or the analyst on a send-back.
+        kind = SENT_BACK if task.approval_stage == 0 else REVIEW
+        background_tasks.add_task(
+            send_alerts, await escalation_service.holder_alerts(session, task, kind)
+        )
     return await _task_to_response_with_lookup(session, task)
 
 
@@ -132,11 +142,13 @@ async def reassign_slot_route(
     slot_id: str,
     body: ReassignApprovalRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_session),
 ) -> ApprovalResponse:
     """Give an open review slot to someone else (needs `reassign_cases`)."""
     task = await get_task(session, task_id)
     await require_task_reassign(request, session, task)
+    background_tasks.add_task(alert_user, body.user_id, task_id, REVIEW)
     slot = await approval_service.reassign_slot(
         session,
         task_id=task_id,

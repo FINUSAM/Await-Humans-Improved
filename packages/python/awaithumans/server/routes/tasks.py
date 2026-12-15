@@ -16,6 +16,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from awaithumans.server.channels.case_alerts import send_alerts
 from awaithumans.server.channels.email import notify_task as notify_task_email
 from awaithumans.server.channels.slack import notify_task as notify_task_slack
 from awaithumans.server.channels.slack.post_completion import (
@@ -42,6 +43,8 @@ from awaithumans.server.schemas import (
     PollResponse,
     TaskResponse,
 )
+from awaithumans.server.services import escalation_service
+from awaithumans.server.services.escalation_service import ASSIGNED, REVIEW
 from awaithumans.server.services.exceptions import TaskNotFoundError
 from awaithumans.server.services.project_service import (
     get_project,
@@ -204,6 +207,7 @@ async def create_task_route(
             [s.model_dump(exclude_none=True) for s in body.approvals] if body.approvals else None
         ),
         action=body.action,
+        escalation=body.escalation.model_dump(exclude_none=True) if body.escalation else None,
     )
 
     # Replay header: clients that care about distinguishing fresh
@@ -237,6 +241,11 @@ async def create_task_route(
             redact_payload=task.redact_payload,
             notify=body.notify,
             form_definition=task.form_definition,
+        )
+    elif was_newly_created and task.assigned_to_user_id:
+        # No explicit notify list: tell the routed assignee directly.
+        background_tasks.add_task(
+            send_alerts, await escalation_service.holder_alerts(session, task, ASSIGNED)
         )
 
     return await _task_to_response_with_lookup(session, task)
@@ -419,6 +428,11 @@ async def complete_task_route(
     # already completed the task. Best-effort, runs after response.
     if task.status in TERMINAL_STATUSES_SET:
         background_tasks.add_task(update_slack_messages_for_task, task.id)
+    elif task.status == TaskStatus.SUBMITTED and task.approval_chain:
+        # The decision went to review: tell the first stage's approvers.
+        background_tasks.add_task(
+            send_alerts, await escalation_service.holder_alerts(session, task, REVIEW)
+        )
 
     return await _task_to_response_with_lookup(session, task)
 

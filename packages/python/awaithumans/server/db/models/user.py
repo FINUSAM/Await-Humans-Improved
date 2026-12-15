@@ -64,6 +64,11 @@ class User(SQLModel, table=True):
     # new hires get picked ahead of veterans (correct default — their
     # queue is empty). Updated transactionally when the router picks
     # this user.
+    # Out of office: while `away_until` is in the future the router skips
+    # this person, and cases addressed to them go to `delegate_user_id`
+    # where the delegate can decide in that project.
+    away_until: datetime | None = Field(default=None, sa_column=tz_timestamp_column(nullable=True))
+    delegate_user_id: str | None = Field(default=None)
     last_assigned_at: datetime | None = Field(
         default=None,
         sa_column=tz_timestamp_column(nullable=True),

@@ -31,3 +31,11 @@ def to_utc_unix(dt: datetime) -> int:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return int(dt.timestamp())
+
+
+def ensure_utc(dt: datetime) -> datetime:
+    """Return `dt` as an aware UTC datetime, treating a naive value as UTC
+    (SQLite hands tz-aware columns back naive)."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)

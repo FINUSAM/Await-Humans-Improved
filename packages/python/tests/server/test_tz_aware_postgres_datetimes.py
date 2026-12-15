@@ -67,6 +67,12 @@ _ALREADY_TZ_AWARE_IN_MIGRATION: frozenset[tuple[str, str]] = frozenset(
         ("agent_keys", "created_at"),
         ("agent_keys", "last_used_at"),
         ("agent_keys", "revoked_at"),
+        # 20261216_1000_add_escalation_and_away.py
+        ("users", "away_until"),
+        ("tasks", "remind_at"),
+        ("tasks", "escalate_at"),
+        ("tasks", "reminded_at"),
+        ("tasks", "escalated_at"),
         # 20261215_1400_add_approval_chains.py
         ("task_approvals", "created_at"),
         ("task_approvals", "decided_at"),

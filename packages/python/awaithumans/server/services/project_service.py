@@ -169,14 +169,30 @@ async def update_approval_policy(
     min_approvers: int | None,
     max_send_backs: int | None,
     actor: Actor,
+    reminder_at_percent: int | None = None,
+    escalate_at_percent: int | None = None,
+    escalation_role: str | None = None,
 ) -> Project:
-    """Set the floor on people per case (0/1 clears it) and the send-back
-    limit. Applies to cases created after the change."""
-    before = {"min_approvers": project.min_approvers, "max_send_backs": project.max_send_backs}
+    """Approval and escalation policy. The floor on people per case
+    (0/1 clears it) and send-back limit apply to new cases; reminder and
+    escalation points apply the next time a case reaches someone."""
+    before = _policy(project)
     if min_approvers is not None:
         project.min_approvers = min_approvers if min_approvers > 1 else None
     if max_send_backs is not None:
         project.max_send_backs = max_send_backs
+    if reminder_at_percent is not None:
+        project.reminder_at_percent = reminder_at_percent or None
+    if escalate_at_percent is not None:
+        project.escalate_at_percent = escalate_at_percent or None
+    if escalation_role is not None:
+        project.escalation_role = escalation_role.strip() or None
+    if (
+        project.reminder_at_percent
+        and project.escalate_at_percent
+        and project.reminder_at_percent >= project.escalate_at_percent
+    ):
+        raise InvalidProjectError("The reminder must come before the escalation.")
     project.updated_at = datetime.now(timezone.utc)
     session.add(project)
     access_log_service.record(
@@ -185,11 +201,21 @@ async def update_approval_policy(
         action="approval_policy_updated",
         project_id=project.id,
         before=before,
-        after={"min_approvers": project.min_approvers, "max_send_backs": project.max_send_backs},
+        after=_policy(project),
     )
     await session.commit()
     await session.refresh(project)
     return project
+
+
+def _policy(project: Project) -> dict[str, object]:
+    return {
+        "min_approvers": project.min_approvers,
+        "max_send_backs": project.max_send_backs,
+        "reminder_at_percent": project.reminder_at_percent,
+        "escalate_at_percent": project.escalate_at_percent,
+        "escalation_role": project.escalation_role,
+    }
 
 
 async def set_archived(

@@ -50,6 +50,9 @@ class ProjectResponse(_Timestamps):
     # many send-backs before a rejection closes the case.
     min_approvers: int | None = None
     max_send_backs: int = DEFAULT_MAX_SEND_BACKS
+    reminder_at_percent: int | None = None
+    escalate_at_percent: int | None = None
+    escalation_role: str | None = None
     my_permissions: list[Permission] = Field(default_factory=list)
 
 
@@ -69,9 +72,22 @@ class UpdateProjectRequest(BaseModel):
     # 0 or 1 clears the floor (every case already has one decider).
     min_approvers: int | None = Field(default=None, ge=0, le=MAX_APPROVERS_PER_CASE)
     max_send_backs: int | None = Field(default=None, ge=0, le=MAX_SEND_BACKS_LIMIT)
+    # 0 turns reminders / escalation off; "" clears the escalation role.
+    reminder_at_percent: int | None = Field(default=None, ge=0, le=99)
+    escalate_at_percent: int | None = Field(default=None, ge=0, le=99)
+    escalation_role: str | None = Field(default=None, max_length=80)
 
     def changes_policy(self) -> bool:
-        return self.min_approvers is not None or self.max_send_backs is not None
+        return any(
+            v is not None
+            for v in (
+                self.min_approvers,
+                self.max_send_backs,
+                self.reminder_at_percent,
+                self.escalate_at_percent,
+                self.escalation_role,
+            )
+        )
 
 
 # ─── Members ─────────────────────────────────────────────────────────

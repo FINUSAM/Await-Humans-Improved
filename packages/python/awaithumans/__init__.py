@@ -65,6 +65,7 @@ from awaithumans.types import (
     ApprovalStage,
     AssignTo,
     AwaitHumanOptions,
+    EscalationPolicy,
     HumanIdentity,
     TaskRecord,
     TaskStatus,
@@ -173,6 +174,7 @@ __all__ = [
     # core types
     "ApprovalStage",
     "AssignTo",
+    "EscalationPolicy",
     "AwaitHumanOptions",
     "HumanIdentity",
     "TaskRecord",

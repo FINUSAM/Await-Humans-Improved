@@ -154,6 +154,9 @@ async def update_project_route(
             min_approvers=body.min_approvers,
             max_send_backs=body.max_send_backs,
             actor=caller.actor,
+            reminder_at_percent=body.reminder_at_percent,
+            escalate_at_percent=body.escalate_at_percent,
+            escalation_role=body.escalation_role,
         )
     return _project(project, await caller_permissions(session, caller, project.id))
 

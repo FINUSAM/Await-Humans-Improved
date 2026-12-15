@@ -7,7 +7,11 @@ from datetime import datetime
 from sqlmodel import Field, SQLModel
 
 from awaithumans.server.db.models.base import new_id, tz_timestamp_column, utc_now
-from awaithumans.utils.constants import DEFAULT_MAX_SEND_BACKS
+from awaithumans.utils.constants import (
+    DEFAULT_ESCALATE_AT_PERCENT,
+    DEFAULT_MAX_SEND_BACKS,
+    DEFAULT_REMINDER_AT_PERCENT,
+)
 
 
 class Project(SQLModel, table=True):
@@ -28,3 +32,9 @@ class Project(SQLModel, table=True):
     # whatever the agent asks for; None → no floor.
     min_approvers: int | None = Field(default=None)
     max_send_backs: int = Field(default=DEFAULT_MAX_SEND_BACKS)
+    # Reminders and escalation, as a percentage of each stage's time
+    # left (None → off). The backup is a member with `escalation_role`
+    # (or, without one, any member who can reassign cases).
+    reminder_at_percent: int | None = Field(default=DEFAULT_REMINDER_AT_PERCENT)
+    escalate_at_percent: int | None = Field(default=DEFAULT_ESCALATE_AT_PERCENT)
+    escalation_role: str | None = Field(default=None, max_length=80)

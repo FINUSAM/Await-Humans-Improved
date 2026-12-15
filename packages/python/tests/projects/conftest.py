@@ -8,4 +8,5 @@ from tests.auth.conftest import (  # noqa: F401 — fixture re-export
     _reset_rate_limit,
     operator_user,
 )
+from tests.support.approval_world import chain  # noqa: F401 — fixture re-export
 from tests.support.project_world import world  # noqa: F401 — fixture re-export

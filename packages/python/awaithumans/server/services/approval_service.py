@@ -40,6 +40,7 @@ from awaithumans.server.services.approval_chain import (
     stage_label,
     total_approvers,
 )
+from awaithumans.server.services.availability import available_clause, is_away
 from awaithumans.server.services.exceptions import (
     ApprovalChainBelowMinimumError,
     NoPendingApprovalError,
@@ -125,6 +126,19 @@ async def people_in_other_stages(session: AsyncSession, task: Task, stage: int) 
     return people
 
 
+async def people_in_stage(session: AsyncSession, task: Task, stage: int) -> set[str]:
+    """Everyone holding a live slot in `stage` of the current round."""
+    result = await session.execute(
+        select(TaskApproval.user_id).where(
+            TaskApproval.task_id == task.id,
+            TaskApproval.round == task.approval_round,
+            TaskApproval.stage == stage,
+            TaskApproval.verdict != SUPERSEDED,
+        )
+    )
+    return {uid for uid in result.scalars().all() if uid}
+
+
 # ─── Picking reviewers ───────────────────────────────────────────────
 
 
@@ -171,12 +185,16 @@ async def _pick_reviewers(
         for uid in prior.scalars().all():
             if len(picked) == count or uid is None or uid in excluded or uid in picked:
                 continue
+            prior_user = await session.get(User, uid)
+            if prior_user is None or is_away(prior_user):
+                continue
             if await is_eligible_for_stage(session, task, stage, uid):
                 picked.append(uid)
 
     if len(picked) < count:
         stmt = (
             _stage_query(task, spec)
+            .where(available_clause())
             .where(User.id.notin_(excluded | set(picked)))  # type: ignore[attr-defined]
             .order_by(
                 User.last_assigned_at.asc().nulls_first(),  # type: ignore[union-attr]
@@ -236,6 +254,7 @@ async def record_submission(
     task.approval_stage = 1
     task.proposed_response = proposed_response
     await _open_stage(session, task, 1)
+    await _reschedule(session, task)
 
 
 async def _load(session: AsyncSession, task_id: str) -> Task:
@@ -376,6 +395,7 @@ async def _advance_if_stage_complete(
         if moved.rowcount:  # type: ignore[attr-defined]
             await session.refresh(task)
             await _open_stage(session, task, stage + 1)
+            await _reschedule(session, task)
     await session.commit()
 
 
@@ -409,7 +429,10 @@ async def _end_round(
             "completed_via_channel": None,
             "updated_at": now,
         }
-    await session.execute(current.values(**values))
+    ended = await session.execute(current.values(**values))
+    if ended.rowcount and not rejected:  # type: ignore[attr-defined]
+        await session.refresh(task)
+        await _reschedule(session, task)
     await session.commit()
 
 
@@ -456,6 +479,7 @@ async def reassign_slot(
     previous = slot.user_id
     slot.user_id = to_user_id
     session.add(slot)
+    await _reschedule(session, task)
     session.add(
         _audit(
             task,
@@ -479,6 +503,13 @@ async def stage_candidates(session: AsyncSession, task: Task, stage: int) -> lis
     )
     users = list((await session.execute(stmt)).scalars().unique().all())
     return sorted(users, key=lambda u: (u.display_name or u.email or u.id).lower())
+
+
+async def _reschedule(session: AsyncSession, task: Task) -> None:
+    # Imported here: escalation_service imports this module.
+    from awaithumans.server.services.escalation_service import reschedule
+
+    await reschedule(session, task)
 
 
 def _audit(

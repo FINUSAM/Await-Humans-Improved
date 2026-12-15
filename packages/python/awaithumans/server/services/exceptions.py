@@ -522,3 +522,19 @@ class SendBackCommentRequiredError(ServiceError):
 
     def __init__(self) -> None:
         super().__init__("Sending a case back needs a comment telling the analyst why.")
+
+
+class InvalidAwayError(ServiceError):
+    """Out-of-office settings that can't be applied."""
+
+    status_code = 422
+    error_code = "INVALID_OUT_OF_OFFICE"
+    docs_path = "invalid-out-of-office"
+
+
+class InvalidEscalationPolicyError(ServiceError):
+    """The agent's `escalation` settings are malformed."""
+
+    status_code = 422
+    error_code = "INVALID_ESCALATION_POLICY"
+    docs_path = "invalid-escalation-policy"

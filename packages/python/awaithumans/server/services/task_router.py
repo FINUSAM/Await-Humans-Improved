@@ -29,6 +29,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaithumans.server.db.models import ProjectMembership, User
+from awaithumans.server.services.availability import available_clause, delegate_for
 from awaithumans.server.services.exceptions import AssigneeNotFoundError
 from awaithumans.server.services.task_router_eligibility import (
     RoutingResult,
@@ -60,14 +61,14 @@ async def resolve_assign_to(
         user = await get_by_email(session, explicit_email)
         if user is None or not await is_eligible(session, project_id=project_id, user=user):
             raise AssigneeNotFoundError(f"email={explicit_email!r}")
-        return result_from_user(user)
+        return result_from_user(await delegate_for(session, user, project_id) or user)
 
     explicit_user_id = assign_to.get("user_id")
     if explicit_user_id:
         user = await session.get(User, explicit_user_id)
         if user is None or not await is_eligible(session, project_id=project_id, user=user):
             raise AssigneeNotFoundError(f"user_id={explicit_user_id!r}")
-        return result_from_user(user)
+        return result_from_user(await delegate_for(session, user, project_id) or user)
 
     candidate_emails = [e for e in assign_to.get("emails") or [] if e]
     if candidate_emails:
@@ -120,7 +121,7 @@ async def _pick_least_recently_assigned(
 ) -> User | None:
     """The eligible member with the oldest `last_assigned_at` (nulls first,
     pinned explicitly because Postgres defaults to NULLS LAST)."""
-    stmt = eligible_users_query(project_id).order_by(
+    stmt = eligible_users_query(project_id).where(available_clause()).order_by(
         User.last_assigned_at.asc().nulls_first(),  # type: ignore[union-attr]
         User.created_at.asc(),  # type: ignore[attr-defined]
     )

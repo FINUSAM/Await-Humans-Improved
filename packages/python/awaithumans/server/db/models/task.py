@@ -182,6 +182,23 @@ class Task(SQLModel, table=True):
     action: dict[str, Any] | None = Field(sa_column=Column(JSON), default=None)
     action_fingerprint: str | None = Field(default=None, max_length=64)
 
+    # ── Reminders and escalation (see services/escalation_service.py) ──
+    # Per-case override of the project policy, as sent by the agent:
+    # {"remind_at_percent", "escalate_at_percent", "role"}.
+    escalation_policy: dict[str, Any] | None = Field(sa_column=Column(JSON), default=None)
+    # Rescheduled every time the case reaches someone new; the
+    # scheduler stamps reminded_at / escalated_at when it acts.
+    remind_at: datetime | None = Field(
+        default=None, sa_column=tz_timestamp_column(nullable=True, index=True)
+    )
+    escalate_at: datetime | None = Field(
+        default=None, sa_column=tz_timestamp_column(nullable=True, index=True)
+    )
+    reminded_at: datetime | None = Field(default=None, sa_column=tz_timestamp_column(nullable=True))
+    escalated_at: datetime | None = Field(
+        default=None, sa_column=tz_timestamp_column(nullable=True)
+    )
+
     __table_args__ = (
         Index(
             "ix_tasks_active_idempotency_key",

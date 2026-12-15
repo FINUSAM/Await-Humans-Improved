@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field, field_serializer
 
 from awaithumans.server.schemas._datetime import utc_iso
-from awaithumans.types import ApprovalStage, TaskStatus
+from awaithumans.types import ApprovalStage, EscalationPolicy, TaskStatus
 from awaithumans.utils.constants import MAX_TIMEOUT_SECONDS, MIN_TIMEOUT_SECONDS
 
 
@@ -37,6 +37,8 @@ class CreateTaskRequest(BaseModel):
     # unchanged and fingerprinted; every approval records the
     # fingerprint of the action + decision it approved.
     action: dict[str, Any] | None = None
+    # Reminder / escalation override for this case (else the project's).
+    escalation: EscalationPolicy | None = None
     # Optional caller-supplied context shown to reviewers verbatim
     # in Slack + on the dashboard. Free-form key-value strings —
     # nested structures are rejected here so the rendering surfaces
@@ -151,6 +153,12 @@ class TaskResponse(BaseModel):
     proposed_response: dict[str, Any] | None = None
     action: dict[str, Any] | None = None
     action_fingerprint: str | None = None
+    # Reminders and escalation for the current holder.
+    escalation_policy: dict[str, Any] | None = None
+    remind_at: datetime | None = None
+    escalate_at: datetime | None = None
+    reminded_at: datetime | None = None
+    escalated_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -160,6 +168,10 @@ class TaskResponse(BaseModel):
         "completed_at",
         "timed_out_at",
         "response_redacted_at",
+        "remind_at",
+        "escalate_at",
+        "reminded_at",
+        "escalated_at",
     )
     def _ser_dt(self, dt: datetime | None) -> str | None:
         return utc_iso(dt)

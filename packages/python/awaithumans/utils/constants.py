@@ -430,3 +430,14 @@ MAX_SEND_BACKS_LIMIT = 5
 MAX_APPROVAL_COMMENT_LENGTH = 4000
 # The most people a chain can involve: the analyst + every review slot.
 MAX_APPROVERS_PER_CASE = 1 + MAX_APPROVAL_STAGES * MAX_APPROVALS_PER_STAGE
+
+# ─── Reminders, escalation, out-of-office ────────────────────────────────
+# Each time a case reaches someone (the analyst, or a review stage), the
+# time left until its deadline is that stage's window. The holder is
+# reminded at REMINDER_AT_PERCENT of the window and the case moves to a
+# backup at ESCALATE_AT_PERCENT. Projects and agents can change both.
+DEFAULT_REMINDER_AT_PERCENT = 50
+DEFAULT_ESCALATE_AT_PERCENT = 75
+ESCALATION_CHECK_INTERVAL_SECONDS = 30
+# Longest out-of-office a person can set in one go.
+MAX_AWAY_DAYS = 365

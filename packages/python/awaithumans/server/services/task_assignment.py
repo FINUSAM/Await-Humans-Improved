@@ -17,7 +17,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaithumans.server.db.models import AuditEntry, Task, User
-from awaithumans.server.services import approval_service
+from awaithumans.server.services import approval_service, escalation_service
 from awaithumans.server.services.exceptions import (
     ReassignTargetNotEligibleError,
     TaskAlreadyTerminalError,
@@ -100,6 +100,8 @@ async def reassign_task(
             },
         )
     )
+    await session.refresh(task)
+    await escalation_service.reschedule(session, task)
     await session.commit()
     await session.refresh(task)
     return task

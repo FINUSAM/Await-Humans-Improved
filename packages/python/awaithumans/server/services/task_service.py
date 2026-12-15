@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaithumans.server.db.models import AuditEntry, Task, TaskStatus, User
-from awaithumans.server.services import approval_service
+from awaithumans.server.services import approval_service, escalation_service
 from awaithumans.server.services.approval_chain import action_fingerprint, normalize_chain
 from awaithumans.server.services.exceptions import (
     TaskAlreadyClaimedError,
@@ -66,6 +66,7 @@ async def create_task(
     created_by_agent_key_id: str | None = None,
     approvals: list[dict[str, Any]] | None = None,
     action: dict[str, Any] | None = None,
+    escalation: dict[str, Any] | None = None,
 ) -> tuple[Task, bool]:
     """Create a new task, or return the existing one if idempotency key matches.
 
@@ -140,12 +141,13 @@ async def create_task(
         approval_chain=approval_chain,
         action=action,
         action_fingerprint=action_fingerprint(action),
+        escalation_policy=escalation_service.normalize_policy(escalation),
         status=TaskStatus.CREATED,
         created_at=now,
         updated_at=now,
         timeout_at=now + timedelta(seconds=timeout_seconds),
     )
-    session.add(new_task)
+    await escalation_service.reschedule(session, new_task, now)
 
     # Audit entry
     audit = AuditEntry(
