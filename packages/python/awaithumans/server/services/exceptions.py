@@ -427,3 +427,36 @@ class AgentKeyNotFoundError(ServiceError):
 
     def __init__(self, key_id: str) -> None:
         super().__init__(f"Agent key '{key_id}' not found in this project.")
+
+
+class TaskNotAssignedToCallerError(ServiceError):
+    """Only the person a case is assigned to can decide it. Raised when
+    the assignment changed between the permission check and the write
+    (a reassign landed first), so the atomic update matched nothing."""
+
+    status_code = 403
+    error_code = "TASK_NOT_ASSIGNED_TO_YOU"
+    docs_path = "task-not-assigned-to-you"
+
+    def __init__(self, task_id: str) -> None:
+        self.task_id = task_id
+        super().__init__(
+            f"Task '{task_id}' is not assigned to you. Only the assignee can decide it; "
+            "claim it first, or ask someone with reassign_cases to assign it to you."
+        )
+
+
+class ReassignTargetNotEligibleError(ServiceError):
+    """A case can only be reassigned to an active member of its project
+    who holds decide_cases."""
+
+    status_code = 422
+    error_code = "REASSIGN_TARGET_NOT_ELIGIBLE"
+    docs_path = "reassign-target-not-eligible"
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id = user_id
+        super().__init__(
+            f"User '{user_id}' can't be assigned this case: they must be an active member "
+            "of the case's project with the decide_cases permission."
+        )

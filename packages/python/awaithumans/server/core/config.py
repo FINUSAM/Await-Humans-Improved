@@ -144,6 +144,16 @@ class Settings(BaseSettings):
     WEBHOOK_SECRET: str | None = None
     WEBHOOK_SECRET_PREVIOUS: str | None = None
 
+    # ── Where decisions are made ─────────────────────────────────────
+    # True (this fork's default): cases are decided only in the
+    # dashboard, by their assignee, after a normal sign-in. Slack and
+    # email only notify: no approve/reject buttons, no Slack modals,
+    # no magic links, no sign-in-by-link handoffs, and embedded forms
+    # can't submit. A forwarded message therefore can't decide or sign
+    # anyone in. False restores the upstream channel behaviour (the
+    # assignee-only rule still applies on every channel).
+    DECISIONS_DASHBOARD_ONLY: bool = True
+
     # ── Dashboard embedding ──────────────────────────────────────────
     # See docs/superpowers/specs/2026-05-06-dashboard-embedding-design.md
     # §5.4 for the operational story; §4.2 for the JWT shape these

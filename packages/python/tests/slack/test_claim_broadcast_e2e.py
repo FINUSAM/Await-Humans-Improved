@@ -47,6 +47,10 @@ from awaithumans.server.services.user_service import create_user
 from awaithumans.utils.constants import SLACK_ACTION_CLAIM_TASK
 from tests.support.projects import grant_async
 
+# Upstream channel decisions, kept behind DECISIONS_DASHBOARD_ONLY=False.
+pytestmark = pytest.mark.usefixtures("legacy_channel_decisions")
+
+
 SIGNING_SECRET = "test-signing-secret"
 
 

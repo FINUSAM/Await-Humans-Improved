@@ -14,6 +14,7 @@ dashboard uses `/api/setup/status` to distinguish first-run (show the
 from __future__ import annotations
 
 import logging
+import urllib.parse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -196,6 +197,11 @@ async def slack_handoff(
     URL is not a privilege escalator — it always mints a session for
     user_id `u` exactly.
     """
+    if settings.DECISIONS_DASHBOARD_ONLY:
+        # Links in messages sent before the policy was switched on:
+        # open the case behind the normal sign-in, never sign in by link.
+        return RedirectResponse(url=f"/task?id={urllib.parse.quote(t)}", status_code=303)
+
     try:
         verify_handoff(user_id=u, task_id=t, exp_unix=e, signature=s)
     except InvalidHandoffError as exc:
@@ -271,6 +277,11 @@ async def email_handoff(
     privilege escalator — auto-created users get no platform role and
     no project permissions.
     """
+    if settings.DECISIONS_DASHBOARD_ONLY:
+        # Links in messages sent before the policy was switched on:
+        # open the case behind the normal sign-in, never sign in by link.
+        return RedirectResponse(url=f"/task?id={urllib.parse.quote(t)}", status_code=303)
+
     try:
         verify_email_handoff(recipient=to, task_id=t, exp_unix=e, signature=s)
     except InvalidEmailHandoffError as exc:

@@ -25,6 +25,7 @@ from awaithumans.server.channels.email.templates import (
     notification_text,
 )
 from awaithumans.server.channels.email.transport.base import EmailMessage
+from awaithumans.server.core.config import settings
 
 
 def _magic_link_url(public_url: str, token: str) -> str:
@@ -99,7 +100,8 @@ def _buttons_for_form(
     stamp `completed_by_email` on the task. Without it, the audit
     log shows "—" for every email completion.
     """
-    if form is None:
+    if form is None or settings.DECISIONS_DASHBOARD_ONLY:
+        # Dashboard-only decisions: no one-click answers in the email.
         return []
 
     field = _find_single_input_primitive(form)

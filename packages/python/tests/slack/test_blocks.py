@@ -285,3 +285,49 @@ def test_open_review_message_with_unsupported_fields_omits_open_button() -> None
     actions = next(b for b in blocks if b["type"] == "actions")
     action_ids = [e["action_id"] for e in actions["elements"]]
     assert SLACK_ACTION_OPEN_REVIEW not in action_ids
+
+
+# ─── Dashboard-only decisions (the fork's default) ───────────────────
+
+
+def test_dashboard_only_message_has_no_slack_form_button() -> None:
+    from awaithumans.server.channels.slack.blocks import open_review_message_blocks
+
+    blocks = open_review_message_blocks(
+        task_id="t-1",
+        task_title="Approve refund",
+        review_url="https://ah.example.com/task?id=t-1",
+        open_button_action_id="open",
+        allow_slack_form=False,
+    )
+    action_ids = [e.get("action_id") for b in blocks for e in b.get("elements", [])]
+    assert "open" not in action_ids
+    assert "awaithumans.open_dashboard" in action_ids
+
+
+def test_dashboard_only_broadcast_keeps_claim() -> None:
+    from awaithumans.server.channels.slack.blocks import open_review_message_blocks
+
+    blocks = open_review_message_blocks(
+        task_id="t-1",
+        task_title="Approve refund",
+        review_url="https://ah.example.com/task?id=t-1",
+        open_button_action_id="open",
+        broadcast=True,
+        claim_button_action_id="claim",
+        allow_slack_form=False,
+    )
+    action_ids = [e.get("action_id") for b in blocks for e in b.get("elements", [])]
+    assert "claim" in action_ids
+    assert "open" not in action_ids
+
+
+def test_dashboard_only_review_url_is_never_a_sign_in_link() -> None:
+    from awaithumans.server.channels.slack.handoff_url import build_review_url
+    from awaithumans.server.channels.slack.handoff_url_types import HandoffParams
+    from awaithumans.server.core.config import settings
+
+    assert settings.DECISIONS_DASHBOARD_ONLY is True
+    url = build_review_url(task_id="t-1", params=HandoffParams(user_id="u-1", exp_unix=2**31))
+    assert "slack-handoff" not in url
+    assert url.endswith("/task?id=t-1")

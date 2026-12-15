@@ -34,8 +34,12 @@ def build_review_url(*, task_id: str, params: HandoffParams | None) -> str:
     When `params` is provided, mints a Slack-handoff URL the recipient
     can use to log in. When it's None (broadcast pre-claim), returns
     the unsigned task URL so password-equipped users can still get
-    there via the login form."""
-    if params is None:
+    there via the login form.
+
+    With `DECISIONS_DASHBOARD_ONLY` every link is the unsigned URL: a
+    Slack message (which can be forwarded or screenshotted) never
+    carries a way to sign in as the recipient."""
+    if params is None or settings.DECISIONS_DASHBOARD_ONLY:
         return _unsigned_url(task_id)
 
     sig = sign_handoff(user_id=params.user_id, task_id=task_id, exp_unix=params.exp_unix)

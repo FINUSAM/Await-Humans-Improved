@@ -26,6 +26,9 @@ from awaithumans.server.db.models import User
 from awaithumans.utils.constants import DASHBOARD_SESSION_COOKIE_NAME
 from tests.support.projects import grant
 
+# Upstream channel decisions, kept behind DECISIONS_DASHBOARD_ONLY=False.
+pytestmark = pytest.mark.usefixtures("legacy_channel_decisions")
+
 
 @pytest.fixture
 def client(operator_user: User) -> Iterator[TestClient]:
@@ -421,3 +424,33 @@ def test_expired_link_returns_html_not_json(client: TestClient) -> None:
     assert "Sign-in link expired" in body
     assert "notification email" in body  # the actionable guidance
     assert "<html" in body.lower()  # actually HTML, not stringified JSON
+
+
+# ─── Dashboard-only decisions (the fork's default) ───────────────────
+
+
+def test_dashboard_only_link_neither_signs_in_nor_provisions(client: TestClient) -> None:
+    """A forwarded email link must not sign anyone in or create a user:
+    it only opens the case, behind the normal sign-in."""
+    from awaithumans.server.core.config import settings
+    from awaithumans.server.db.connection import get_async_session_factory
+    from awaithumans.server.services.user_service import get_user_by_email
+
+    settings.DECISIONS_DASHBOARD_ONLY = True  # restored by legacy_channel_decisions
+    task_id = "task_dashboard_only"
+    exp = _far_future()
+    recipient = "forwarded-to@example.com"
+    sig = sign_handoff(recipient=recipient, task_id=task_id, exp_unix=exp)
+    resp = client.get(
+        "/api/auth/email-handoff",
+        params={"to": recipient, "t": task_id, "e": exp, "s": sig},
+    )
+    assert resp.status_code == 303
+    assert resp.headers["location"] == f"/task?id={task_id}"
+    assert DASHBOARD_SESSION_COOKIE_NAME not in resp.cookies
+
+    async def _lookup() -> object:
+        async with get_async_session_factory()() as session:
+            return await get_user_by_email(session, recipient)
+
+    assert asyncio.new_event_loop().run_until_complete(_lookup()) is None

@@ -75,6 +75,12 @@ router = APIRouter()
 logger = logging.getLogger("awaithumans.server.routes.slack.interactions")
 
 
+_DASHBOARD_ONLY_TEXT = (
+    "Decisions on cases are made in the awaithumans dashboard, not in Slack. "
+    "Sign in and open the case here: {url}"
+)
+
+
 @router.post("/interactions")
 async def slack_interactions(
     request: Request,
@@ -153,6 +159,22 @@ async def _handle_block_actions(
 
     if not task_id or not trigger_id:
         logger.warning("block_actions: missing task_id or trigger_id.")
+        return
+
+    if settings.DECISIONS_DASHBOARD_ONLY:
+        # Messages posted before the policy was switched on still carry
+        # the "Open in Slack" button. Point the clicker at the dashboard.
+        client = await get_client_for_team(session, team_id)
+        if client is not None and slack_user_id:
+            await _ephemeral_reply(
+                client=client,
+                channel=channel,
+                user_id=slack_user_id,
+                response_url=response_url,
+                text=_DASHBOARD_ONLY_TEXT.format(
+                    url=build_review_url(task_id=task_id, params=None)
+                ),
+            )
         return
 
     # Authorise the click before we open a modal that completes the
@@ -302,16 +324,14 @@ async def _slack_user_can_act_on_task(
         return False, error_text or "Authorisation check failed."
 
     # Same rule as the dashboard (core/task_auth.require_task_complete):
-    # decide_cases in the task's project AND (assignee or view_cases).
-    # The platform-admin flag grants nothing here.
+    # the assignee, holding decide_cases in the task's project. The
+    # platform-admin flag grants nothing here.
     perms = (
         await permissions_for(session, project_id=task.project_id, user_id=directory_user.id)
         if task.project_id
         else frozenset()
     )
-    if Permission.DECIDE_CASES in perms and (
-        task.assigned_to_user_id == directory_user.id or Permission.VIEW_CASES in perms
-    ):
+    if Permission.DECIDE_CASES in perms and task.assigned_to_user_id == directory_user.id:
         return True, ""
 
     return False, (
@@ -505,6 +525,16 @@ async def _handle_claim(
             # NOT a SlackApiError is a real bug and should propagate.
             logger.warning("chat.update after claim failed: %s", exc.response.get("error", exc))
 
+    if settings.DECISIONS_DASHBOARD_ONLY:
+        await _ephemeral_reply(
+            client=client,
+            channel=channel,
+            user_id=slack_user_id,
+            response_url=response_url,
+            text="It's yours. " + _DASHBOARD_ONLY_TEXT.format(url=review_url),
+        )
+        return
+
     # Pop the modal for the claimer so they can complete it immediately.
     await _open_modal_for_task(
         session=session,
@@ -593,6 +623,15 @@ async def _handle_view_submission(
     slack_user_id = user.get("id")
     team_id = team.get("id")
 
+    if settings.DECISIONS_DASHBOARD_ONLY:
+        # A modal opened before the policy was switched on.
+        return {
+            "response_action": "errors",
+            "errors": {
+                "awaithumans:_auth": "Decisions are made in the awaithumans dashboard, not Slack."
+            },
+        }
+
     task = await get_task(session, task_id)
     if task.form_definition is None:
         raise HTTPException(
@@ -640,6 +679,7 @@ async def _handle_view_submission(
         completed_by_email=completer_email,
         completed_by_user_id=completer_user_id,
         completed_via_channel="slack",
+        assignee_user_id=completer_user_id or "",
     )
 
     # Replace the original "Approve / Reject" message with a

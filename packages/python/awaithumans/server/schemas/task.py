@@ -78,6 +78,20 @@ class CompleteTaskRequest(BaseModel):
     completed_via_channel: str | None = None
 
 
+class ReassignTaskRequest(BaseModel):
+    """Move a case to another reviewer in its project."""
+
+    user_id: str
+
+
+class AssigneeCandidate(BaseModel):
+    """Someone a case may be reassigned to."""
+
+    user_id: str
+    email: str | None
+    display_name: str | None
+
+
 class TaskResponse(BaseModel):
     id: str
     project_id: str | None = None

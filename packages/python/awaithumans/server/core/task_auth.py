@@ -4,11 +4,18 @@
 |----------|--------------|-------------------|-----------------------------------------------|
 | read     | yes          | own cases         | `view_cases`, assignee*, or platform auditor  |
 | audit    | yes          | own cases         | `view_audit`, assignee*, or platform auditor  |
-| complete | yes (legacy) | no                | `decide_cases` AND (assignee or `view_cases`) |
+| complete | no           | no                | assignee AND `decide_cases`                   |
 | claim    | no identity  | no                | `decide_cases`                                |
+| reassign | no           | no                | `reassign_cases`                              |
 | cancel   | yes          | own cases         | `cancel_cases`                                |
 
 *assignee = assigned to the caller AND they still hold `decide_cases`.
+
+Decisions are made only by the person the case is assigned to. Tokens
+(admin or agent) can raise, track and cancel cases but never decide
+them, so nobody can approve their own request. A lead who wants a case
+decided by someone else reassigns it; they can't submit on the
+assignee's behalf.
 
 The platform-admin flag grants nothing here: a platform admin needs
 explicit project permissions like everyone else. "Own cases" for an
@@ -87,15 +94,26 @@ async def require_task_audit(request: Request, session: AsyncSession, task: Task
 
 async def require_task_complete(request: Request, session: AsyncSession, task: Task) -> Caller:
     caller = await resolve_caller(request, session)
-    if caller.kind == "admin_token":
-        return caller
-    if caller.kind == "user":
-        perms = await _perms(session, caller, task)
-        if Permission.DECIDE_CASES in perms and (
-            _is_assignee(caller, task) or Permission.VIEW_CASES in perms
-        ):
-            return caller
-    raise _deny()
+    if caller.kind != "user":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "API tokens can create, track and cancel cases but can't decide them. "
+                "The assigned reviewer decides in the dashboard."
+            ),
+        )
+    perms = await _perms(session, caller, task)
+    if Permission.DECIDE_CASES not in perms:
+        raise _deny()
+    if not _is_assignee(caller, task):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Only the person this case is assigned to can decide it. "
+                "Claim it if it's unassigned, or ask a lead to reassign it."
+            ),
+        )
+    return caller
 
 
 async def require_task_claim(request: Request, session: AsyncSession, task: Task) -> Caller:
@@ -108,6 +126,13 @@ async def require_task_claim(request: Request, session: AsyncSession, task: Task
     if Permission.DECIDE_CASES not in await _perms(session, caller, task):
         raise _deny()
     return caller
+
+
+async def require_task_reassign(request: Request, session: AsyncSession, task: Task) -> Caller:
+    caller = await resolve_caller(request, session)
+    if caller.kind == "user" and Permission.REASSIGN_CASES in await _perms(session, caller, task):
+        return caller
+    raise _deny()
 
 
 async def require_task_cancel(request: Request, session: AsyncSession, task: Task) -> Caller:

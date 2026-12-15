@@ -346,13 +346,8 @@ def test_claim_terminal_task_returns_409(client: TestClient, operator_user: User
         assigned_to_email=OPERATOR_EMAIL,
         idempotency_key="claim-5",
     )
-    # Operator completes it via admin (so we don't tangle the test
-    # with an extra login round-trip).
-    client.post(
-        f"/api/tasks/{task_id}/complete",
-        json={"response": {"approved": True}},
-        headers=_admin_headers(),
-    )
+    # The agent cancels it (tokens can cancel, never decide).
+    client.post(f"/api/tasks/{task_id}/cancel", headers=_admin_headers())
     _login(client, OPERATOR_EMAIL, OPERATOR_PASSWORD)
     resp = client.post(f"/api/tasks/{task_id}/claim")
     assert resp.status_code == 409
@@ -486,10 +481,13 @@ def test_list_terminal_true_returns_only_terminal(client: TestClient, operator_u
     (status=created etc) must NOT leak in."""
     active = _make_task(client, assigned_to_email=OPERATOR_EMAIL, idempotency_key="term-1")
     completed = _make_task(client, assigned_to_email=OPERATOR_EMAIL, idempotency_key="term-2")
-    client.post(
-        f"/api/tasks/{completed}/complete",
-        json={"response": {"approved": True}},
-        headers=_admin_headers(),
+    # Only the assignee can decide, so the operator signs in to do it.
+    _login(client, OPERATOR_EMAIL, OPERATOR_PASSWORD)
+    assert (
+        client.post(
+            f"/api/tasks/{completed}/complete", json={"response": {"approved": True}}
+        ).status_code
+        == 200
     )
 
     resp = client.get("/api/tasks?terminal=true", headers=_admin_headers())
@@ -507,10 +505,13 @@ def test_list_terminal_true_with_status_keeps_explicit_status(
     you can scope to one (e.g. status=cancelled) and the dashboard
     still works."""
     completed = _make_task(client, assigned_to_email=OPERATOR_EMAIL, idempotency_key="term-3")
-    client.post(
-        f"/api/tasks/{completed}/complete",
-        json={"response": {"approved": True}},
-        headers=_admin_headers(),
+    # Only the assignee can decide, so the operator signs in to do it.
+    _login(client, OPERATOR_EMAIL, OPERATOR_PASSWORD)
+    assert (
+        client.post(
+            f"/api/tasks/{completed}/complete", json={"response": {"approved": True}}
+        ).status_code
+        == 200
     )
 
     resp = client.get(

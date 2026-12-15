@@ -22,6 +22,7 @@ from awaithumans.server.services.exceptions import (
     TaskAlreadyClaimedError,
     TaskAlreadyExistsError,
     TaskAlreadyTerminalError,
+    TaskNotAssignedToCallerError,
     TaskNotFoundError,
 )
 from awaithumans.server.services.project_service import ensure_default_project
@@ -189,7 +190,8 @@ async def list_tasks(
 
     `scope` is the caller's visibility (see core/task_auth.py) and is
     always applied first. `assigned_to_user_id` narrows further — it
-    filters on the resolved directory user ID stamped at routing time, which is stable across email changes and works for
+    filters on the resolved directory user ID stamped at routing time, which
+    is stable across email changes and works for
     Slack-only users (where `assigned_to_email` is null).
 
     `assigned_to_query` is a broad search the dashboard uses for the
@@ -356,8 +358,15 @@ async def complete_task(
     channel: str | None = None,
     embed_sub: str | None = None,
     embed_jti: str | None = None,
+    assignee_user_id: str | None = None,
 ) -> Task:
     """Complete a task with the human's response.
+
+    `assignee_user_id`, when given, makes the write conditional on the
+    task still being assigned to that user — so a reassign that lands
+    between the route's permission check and this write (or during a
+    slow verifier call) can't let the previous assignee decide.
+    Raises `TaskNotAssignedToCallerError` in that case.
 
     First-writer-wins: if the task is already terminal (e.g., timed out),
     raises TaskAlreadyTerminalError.
@@ -388,6 +397,8 @@ async def complete_task(
 
     if task.status in TERMINAL_STATUSES_SET:
         raise TaskAlreadyTerminalError(task_id, task.status)
+    if assignee_user_id is not None and task.assigned_to_user_id != assignee_user_id:
+        raise TaskNotAssignedToCallerError(task_id)
 
     verifier_outcome: VerifierOutcome | None = None
     final_response = response
@@ -446,16 +457,21 @@ async def complete_task(
     # Note: verification can take seconds (LLM call) before we get here;
     # if the task got cancelled / timed-out during the verifier call,
     # this safely no-ops via the rowcount check.
-    result = await session.execute(
+    stmt = (
         update(Task)
         .where(Task.id == task_id)
         .where(Task.status.notin_(list(TERMINAL_STATUSES_SET)))
-        .values(**update_values)
     )
+    if assignee_user_id is not None:
+        stmt = stmt.where(Task.assigned_to_user_id == assignee_user_id)
+    result = await session.execute(stmt.values(**update_values))
 
     if result.rowcount == 0:
-        # Race condition: another writer got there first
+        # Race condition: another writer got there first, or the case
+        # was reassigned while we were verifying.
         await session.refresh(task)
+        if task.status not in TERMINAL_STATUSES_SET:
+            raise TaskNotAssignedToCallerError(task_id)
         raise TaskAlreadyTerminalError(task_id, task.status)
 
     # Audit entry — one per submission. When the verifier rejected,

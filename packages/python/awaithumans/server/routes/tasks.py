@@ -23,6 +23,7 @@ from awaithumans.server.channels.slack.post_completion import (
 )
 from awaithumans.server.core.auth import SessionClaims
 from awaithumans.server.core.caller import resolve_caller
+from awaithumans.server.core.config import settings
 from awaithumans.server.core.embed_auth import get_embed_ctx
 from awaithumans.server.core.task_auth import (
     require_task_audit,
@@ -358,6 +359,10 @@ async def complete_task_route(
     if embed_ctx is not None:
         if embed_ctx.task_id != task_id:
             raise HTTPException(status_code=403, detail="task_outside_token_scope")
+        if settings.DECISIONS_DASHBOARD_ONLY:
+            # Embedded forms identify the end user only by the host
+            # app's say-so, so they can't satisfy "only the assignee".
+            raise HTTPException(status_code=403, detail="decisions_dashboard_only")
         task = await complete_task(
             session,
             task_id=task_id,
@@ -380,22 +385,19 @@ async def complete_task_route(
     existing = await get_task(session, task_id)
     caller = await require_task_complete(request, session, existing)
 
-    completer_email = body.completed_by_email
-    if not completer_email:
-        completer_email = await _session_user_email(request, session)
-
-    # Stamp the user_id from the session cookie too — for Slack-only
-    # users (no email column), email-only attribution leaves the audit
-    # trail showing "—" and the operator can't tell who pressed submit.
-    completer_user_id = caller.user_id
-
+    # Attribution comes from the session only. The request body's
+    # `completed_by_email` / `completed_via_channel` are ignored here:
+    # a decision is recorded as made by whoever is signed in, in the
+    # dashboard, and the client can't say otherwise.
+    assert caller.user_id is not None  # require_task_complete only admits users
     task = await complete_task(
         session,
         task_id=task_id,
         response=body.response,
-        completed_by_email=completer_email,
-        completed_by_user_id=completer_user_id,
-        completed_via_channel=body.completed_via_channel,
+        completed_by_email=await _session_user_email(request, session),
+        completed_by_user_id=caller.user_id,
+        completed_via_channel="dashboard",
+        assignee_user_id=caller.user_id,
     )
 
     # Enqueue the outbound webhook (the actual POST happens via the
