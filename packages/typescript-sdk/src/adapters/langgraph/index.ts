@@ -88,6 +88,7 @@ import {
 	serializeAssignTo,
 	serializeVerifierConfig,
 	serializeApprovals,
+	serializeEscalation,
 } from "../../internal/wire.js";
 import type { AssignTo, AwaitHumanOptions, VerifierConfig } from "../../types/index.js";
 
@@ -210,6 +211,7 @@ export async function awaitHuman<TPayload, TResponse>(
 		callback_url: options.callbackUrl,
 		approvals: serializeApprovals(options.approvals),
 		action: options.action ?? null,
+		escalation: serializeEscalation(options.escalation),
 	};
 
 	const task = await createTaskOnServer({

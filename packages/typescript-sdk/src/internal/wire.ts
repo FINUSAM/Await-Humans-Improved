@@ -12,6 +12,7 @@
 
 import type {
 	ApprovalStage,
+	EscalationPolicy,
 	TaskStatus,
 	VerifierConfig,
 } from "../types/index.js";
@@ -33,6 +34,24 @@ export interface CreateTaskRequestWire {
 	callback_url: string | null;
 	approvals?: ApprovalStageWire[] | null;
 	action?: Record<string, unknown> | null;
+	escalation?: EscalationPolicyWire | null;
+}
+
+export interface EscalationPolicyWire {
+	remind_at_percent?: number;
+	escalate_at_percent?: number;
+	role?: string;
+}
+
+export function serializeEscalation(
+	policy: EscalationPolicy | undefined,
+): EscalationPolicyWire | null {
+	if (!policy) return null;
+	const wire: EscalationPolicyWire = {};
+	if (policy.remindAtPercent !== undefined) wire.remind_at_percent = policy.remindAtPercent;
+	if (policy.escalateAtPercent !== undefined) wire.escalate_at_percent = policy.escalateAtPercent;
+	if (policy.role !== undefined) wire.role = policy.role;
+	return wire;
 }
 
 export interface ApprovalStageWire {

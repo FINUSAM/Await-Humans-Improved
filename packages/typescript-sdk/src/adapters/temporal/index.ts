@@ -83,6 +83,7 @@ import {
 	serializeAssignTo,
 	serializeVerifierConfig,
 	serializeApprovals,
+	serializeEscalation,
 } from "../../internal/wire.js";
 import type { AssignTo, AwaitHumanOptions, TaskStatus, VerifierConfig } from "../../types/index.js";
 import { TERMINAL_STATUSES } from "../../types/index.js";
@@ -287,6 +288,7 @@ export async function awaitHuman<TPayload, TResponse>(
 		callback_url: options.callbackUrl,
 		approvals: serializeApprovals(options.approvals),
 		action: options.action ?? null,
+		escalation: serializeEscalation(options.escalation),
 	};
 
 	// Proxy the create-task activity through Temporal's activity stub.

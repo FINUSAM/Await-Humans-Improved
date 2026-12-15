@@ -18,3 +18,15 @@ export interface ApprovalStage {
 	/** Restrict the stage to these people. */
 	emails?: string[];
 }
+
+/**
+ * Per-case reminder / escalation override. Percentages are of the time a
+ * holder has left when the case reaches them; 0 turns a step off.
+ * Mirrors `awaithumans/types/escalation.py`.
+ */
+export interface EscalationPolicy {
+	remindAtPercent?: number;
+	escalateAtPercent?: number;
+	/** Project role escalations go to. */
+	role?: string;
+}

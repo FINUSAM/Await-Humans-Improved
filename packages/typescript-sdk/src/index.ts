@@ -6,6 +6,7 @@ export type { EmbedTokenOptions, EmbedTokenResult } from "./types/embed.js";
 export type {
 	ApprovalStage,
 	AwaitHumanOptions,
+	EscalationPolicy,
 	AssignTo,
 	HumanIdentity,
 	TaskStatus,

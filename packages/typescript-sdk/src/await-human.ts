@@ -34,6 +34,7 @@ import {
 	serializeAssignTo,
 	serializeVerifierConfig,
 	serializeApprovals,
+	serializeEscalation,
 } from "./internal/wire.js";
 import {
 	MarketplaceNotAvailableError,
@@ -134,6 +135,7 @@ export async function awaitHuman<TPayload, TResponse>(
 		callback_url: null,
 		approvals: serializeApprovals(options.approvals),
 		action: options.action ?? null,
+		escalation: serializeEscalation(options.escalation),
 	};
 
 	// ── POST /api/tasks ─────────────────────────────────────────────────

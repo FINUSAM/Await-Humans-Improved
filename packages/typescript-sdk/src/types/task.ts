@@ -6,7 +6,7 @@
  * up: `AwaitHumanOptions` reads the same in either tongue.
  */
 
-import type { ApprovalStage } from "./approval.js";
+import type { ApprovalStage, EscalationPolicy } from "./approval.js";
 import type { ZodType } from "zod";
 import type { JsonSchema7Type } from "zod-to-json-schema";
 
@@ -69,6 +69,9 @@ export interface AwaitHumanOptions<TPayload, TResponse> {
 	 * every approval records a fingerprint of it.
 	 */
 	action?: Record<string, unknown>;
+
+	/** Override the project's reminder / escalation points for this case. */
+	escalation?: EscalationPolicy;
 
 	/** Server URL override. Defaults to AWAITHUMANS_URL env var or http://localhost:3001. */
 	serverUrl?: string;
