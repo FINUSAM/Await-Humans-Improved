@@ -55,14 +55,17 @@ export async function embedFetch<T>(
 		},
 	});
 	if (!res.ok) {
-		let body: { error?: { code?: string; message?: string } } = {};
+		let body: { error?: { code?: string; message?: string }; detail?: unknown } = {};
 		try {
 			body = (await res.json()) as typeof body;
 		} catch {
 			// non-JSON error body — keep defaults
 		}
+		// Route-level refusals (FastAPI HTTPException) carry a short
+		// machine-readable `detail` string such as "decisions_dashboard_only".
+		const detail = typeof body.detail === "string" ? body.detail : undefined;
 		throw new EmbedFetchError(
-			body.error?.code ?? `HTTP_${res.status}`,
+			body.error?.code ?? detail ?? `HTTP_${res.status}`,
 			body.error?.message ?? res.statusText,
 		);
 	}

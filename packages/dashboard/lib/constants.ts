@@ -71,3 +71,7 @@ export const PROJECT_SLUG_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 export const PROJECT_SLUG_MAX_LENGTH = 64;
 export const PROJECT_NAME_MAX_LENGTH = 120;
 export const AGENT_KEY_MAX_NAME_LENGTH = 80;
+
+/** Error detail the server returns when an embedded form tries to submit
+ * while decisions are dashboard-only (AWAITHUMANS_DECISIONS_DASHBOARD_ONLY). */
+export const EMBED_DECISIONS_DASHBOARD_ONLY = "decisions_dashboard_only";

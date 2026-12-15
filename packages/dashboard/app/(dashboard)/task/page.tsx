@@ -35,6 +35,7 @@ import {
 	type FormValue,
 } from "@/components/form-renderer";
 import { SubmittedResponse } from "@/components/submitted-response";
+import { ReassignControl } from "@/components/tasks/reassign-control";
 import { applyOptimisticRedaction } from "./optimistic-redact";
 
 /**
@@ -99,9 +100,9 @@ function TaskDetailPageInner() {
 	const loadTask = async () => {
 		try {
 			setError(null);
-			// Fetch /me alongside the task so we can decide whether to
-			// show the "you're stepping in" banner without a second
-			// round-trip after the form renders.
+			// Fetch /me alongside the task so we know whether the viewer
+			// is the assignee (only they get the response form) without
+			// a second round-trip.
 			//
 			// Audit + /me are tolerant: a 403 on either (e.g. a
 			// non-operator assignee whose audit perms regress, or a
@@ -155,10 +156,9 @@ function TaskDetailPageInner() {
 			const responseBody = task.form_definition
 				? buildResponseValue(task.form_definition, formData)
 				: formData;
-			await completeTask(task.id, {
-				response: responseBody,
-				completed_via_channel: "dashboard",
-			});
+			// The server records who decided and via which channel from
+			// the session; nothing about attribution comes from here.
+			await completeTask(task.id, { response: responseBody });
 
 			// AwaitVerify: when the task carries the redaction flag,
 			// flip to the "Response delivered" placeholder
@@ -218,30 +218,22 @@ function TaskDetailPageInner() {
 
 	// What the viewer may do here comes from their permissions in this
 	// case's project (the server enforces the same rules):
-	// - decide: `decide_cases` AND (assignee, or `view_cases` to step in)
-	// - claim: `decide_cases`
+	// - decide: the assignee, holding `decide_cases` — nobody decides
+	//   on someone else's behalf
+	// - claim: `decide_cases`, on an unassigned case
+	// - reassign: `reassign_cases`
 	// - cancel: `cancel_cases`
 	// Platform admins get nothing implicitly; hard delete is API-only
 	// (admin token), so the dashboard never offers it.
 	const perms = permissionsIn(me, task?.project_id);
 	const mayDecide = perms.has("decide_cases");
-	const isAssignee =
-		!!task &&
-		!!me &&
-		(task.assigned_to_user_id === me.user_id ||
-			(task.assigned_to_email !== null && task.assigned_to_email === me.email));
-
-	// Stepping in: someone else owns this task, and the viewer is a
-	// decider who can see every case in the project. Surface it so the
-	// audit trail's `completed_by` can be reconciled with the assignee.
+	const isAssignee = !!task && !!me && task.assigned_to_user_id === me.user_id;
 	const assigneeText = task ? assigneeLabel(task) : null;
-	const steppingIn =
-		mayDecide &&
-		perms.has("view_cases") &&
-		!isAssignee &&
-		!isTerminal &&
-		!!task &&
-		(task.assigned_to_email !== null || task.assigned_to_user_id !== null);
+	const isAssigned =
+		!!task && (task.assigned_to_user_id !== null || task.assigned_to_email !== null);
+	const canReassign = !!task && !isTerminal && perms.has("reassign_cases");
+	// Shown to everyone else who can see an open, assigned case.
+	const assignedElsewhere = !!task && !isTerminal && isAssigned && !isAssignee;
 
 	// Claim is available when (a) the task is non-terminal, (b) no one
 	// is assigned yet, and (c) the viewer can decide in this project (the
@@ -255,14 +247,9 @@ function TaskDetailPageInner() {
 		task.assigned_to_user_id === null &&
 		task.assigned_to_email === null;
 
-	// Whether to render the response form — mirrors `/complete` auth:
-	// a decider who is the assignee, or one who can view every case.
+	// Whether to render the response form — mirrors `/complete` auth.
 	const canSubmitResponse =
-		!!task &&
-		!isTerminal &&
-		!!task.form_definition &&
-		mayDecide &&
-		(isAssignee || perms.has("view_cases"));
+		!!task && !isTerminal && !!task.form_definition && mayDecide && isAssignee;
 
 	const canCancel = !!task && !isTerminal && perms.has("cancel_cases");
 
@@ -431,26 +418,22 @@ function TaskDetailPageInner() {
 						</div>
 					)}
 
+					{/* Someone else's case: explain why there's no form. */}
+					{assignedElsewhere && (
+						<div className="border border-white/10 rounded-lg p-5 bg-white/[0.02] text-sm text-white/60">
+							Assigned to{" "}
+							<span className="font-mono text-white/80">{assigneeText}</span>.
+							Only they can decide this case
+							{canReassign ? " — reassign it if someone else should." : "."}
+						</div>
+					)}
+
 					{/* Response Form (only when the viewer is allowed to submit) */}
 					{canSubmitResponse && (
 						<div className="border border-brand/20 rounded-lg p-5 bg-brand/5">
 							<Eyebrow as="h2" size="md" tone="brand" weight="semibold" className="block mb-4">
 								Your Response
 							</Eyebrow>
-							{steppingIn && assigneeText && (
-								<div className="mb-4 rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs text-amber-200/90">
-									<span className="font-mono text-amber-300">⚠</span>{" "}
-									Assigned to{" "}
-									<span className="font-mono">{assigneeText}</span>
-									{" · "}you're submitting on their behalf
-									{me?.email && (
-										<span className="text-amber-200/60">
-											{" "}
-											({me.email})
-										</span>
-									)}
-								</div>
-							)}
 							<FormRenderer
 								// `canSubmitResponse` already gates on form_definition
 								// being non-null; the type system doesn't carry that
@@ -532,6 +515,17 @@ function TaskDetailPageInner() {
 								<span className="font-mono text-white/70">{assigneeText}</span>
 							) : (
 								<span className="italic">unassigned</span>
+							)}
+							{canReassign && (
+								<>
+									{" · "}
+									<ReassignControl
+										taskId={task.id}
+										currentAssigneeId={task.assigned_to_user_id}
+										onReassigned={loadTask}
+										onError={setError}
+									/>
+								</>
 							)}
 						</div>
 						<div>

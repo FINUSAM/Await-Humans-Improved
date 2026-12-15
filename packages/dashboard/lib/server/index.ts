@@ -8,6 +8,7 @@
 export type {
 	AccessLogEntry,
 	AgentKey,
+	AssigneeCandidate,
 	AuditEntry,
 	CompleteTaskRequest,
 	CreatedAgentKey,
@@ -74,7 +75,16 @@ export {
 	type SetMemberBody,
 } from "./projects";
 export { fetchSystemStatus, type SystemStatus } from "./status";
-export { cancelTask, claimTask, completeTask, deleteTask, fetchTask, fetchTasks } from "./tasks";
+export {
+	cancelTask,
+	claimTask,
+	completeTask,
+	deleteTask,
+	fetchAssigneeCandidates,
+	fetchTask,
+	fetchTasks,
+	reassignTask,
+} from "./tasks";
 export {
 	clearUserPassword,
 	createUser,

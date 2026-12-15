@@ -161,6 +161,9 @@ export interface MemberCandidate {
 	display_name: string | null;
 }
 
+/** Someone an open case can be reassigned to (a project decider). */
+export type AssigneeCandidate = MemberCandidate;
+
 export interface AgentKey {
 	id: string;
 	name: string;

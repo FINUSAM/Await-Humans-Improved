@@ -2,7 +2,7 @@
  * Task CRUD — list, fetch, complete, cancel.
  */
 
-import type { CompleteTaskRequest, Task, TaskStatus } from "@/lib/types";
+import type { AssigneeCandidate, CompleteTaskRequest, Task, TaskStatus } from "@/lib/types";
 import { apiFetch } from "./client";
 
 export async function fetchTasks(params?: {
@@ -54,6 +54,22 @@ export async function claimTask(taskId: string): Promise<Task> {
 	// loadTask() will then refresh and show the assignee that won.
 	return apiFetch<Task>(`/api/tasks/${taskId}/claim`, {
 		method: "POST",
+	});
+}
+
+/** People this case can be reassigned to (needs `reassign_cases`). */
+export async function fetchAssigneeCandidates(taskId: string): Promise<AssigneeCandidate[]> {
+	return apiFetch<AssigneeCandidate[]>(
+		`/api/tasks/${encodeURIComponent(taskId)}/assignee-candidates`,
+	);
+}
+
+/** Move an open case to another decider in its project. Only the
+ * assignee can decide a case, so this is how a lead hands it over. */
+export async function reassignTask(taskId: string, userId: string): Promise<Task> {
+	return apiFetch<Task>(`/api/tasks/${encodeURIComponent(taskId)}/reassign`, {
+		method: "POST",
+		body: JSON.stringify({ user_id: userId }),
 	});
 }
 
