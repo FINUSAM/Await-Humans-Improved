@@ -53,6 +53,9 @@ export {
 
 export { awaitAgent, awaitAny } from "./reserved.js";
 
+// ─── Decision-record webhooks (project subscriptions) ──────────────
+export { signEvent, verifyEventSignature } from "./event-signing.js";
+
 // ─── Discovery helpers (read the dev-server config) ────────────────
 export type { DiscoveryConfig } from "./discovery.js";
 export {
