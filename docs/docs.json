@@ -86,6 +86,7 @@
               "self-hosting/projects-and-access",
               "self-hosting/decisions",
               "self-hosting/approval-chains",
+              "self-hosting/escalation",
               "self-hosting/security"
             ]
           },

@@ -1,0 +1,86 @@
+---
+title: "Reminders, escalation and out of office"
+description: "Nobody's case stalls: holders are reminded, cases move to a backup before their deadline, and people away hand their cases to a delegate."
+---
+
+## Alerts when a case reaches you
+
+A person gets a Slack DM and an email (when their Slack user and an email
+transport are configured) whenever a case reaches them:
+
+| When | Message |
+|---|---|
+| A case is routed or reassigned to you | A case was assigned to you |
+| A decision waits on your approval | Your approval is needed |
+| A reviewer sends the case back to you | A case was sent back to you |
+| Your reminder point passes | Reminder: a case is waiting for you |
+| The case escalates to you | A case was escalated to you |
+| You cover for someone away | You're covering a case for a colleague who is away |
+
+Alerts carry only the case title, the deadline and a link to the case. The
+payload is never included, and decisions still happen in the dashboard
+after sign-in. Turn alerts off with `AWAITHUMANS_CASE_ALERTS_ENABLED=false`.
+A case created with an explicit `notify` list keeps its existing
+notifications instead of the "assigned" alert.
+
+## Reminders and escalation
+
+Each time a case reaches someone (the analyst, a review stage, after a
+send-back, a reassignment or a delegation), the time left until the
+deadline is that person's window:
+
+- At **remind at** (default 50% of the window) they get a reminder.
+- At **escalate at** (default 75%) the case moves to a **backup**: a project
+  member with the project's escalation role, or, with no role set, someone
+  who can reassign cases (a lead). The backup must be able to decide cases,
+  must not be away, and must not already be part of the case (so escalation
+  never breaks the "nobody acts twice" rule of
+  [approval chains](/self-hosting/approval-chains)). In a review stage, every
+  open approval moves to its own backup.
+- If no backup is available, the escalation is recorded as
+  `escalation_failed` in the case history and the holder is reminded again.
+
+Escalation only moves cases between people. A case that still reaches its
+deadline ends `timed_out` and the agent executes nothing: a timeout never
+blocks an account or reverses a payment.
+
+Set the policy in **Project → Settings** (needs `configure_project`):
+remind-at and escalate-at percentages (empty turns a step off) and the
+escalation role. An agent can override it per case:
+
+```python
+from awaithumans import EscalationPolicy
+
+await await_human(
+    ...,
+    escalation=EscalationPolicy(remind_at_percent=30, escalate_at_percent=60, role="lead"),
+)
+```
+
+```typescript
+await awaitHuman({
+	...options,
+	escalation: { remindAtPercent: 30, escalateAtPercent: 60, role: "lead" },
+});
+```
+
+The scheduler checks every 30 seconds. It claims each case with an atomic
+update, so several server instances can run it without sending twice.
+
+## Out of office
+
+Anyone signed in can go out of office in **Settings → Out of office**:
+a return date and, optionally, a delegate from people who can decide cases
+in one of their projects. While away:
+
+- routing and the reviewer picker skip them;
+- a case addressed to them by name goes to their delegate;
+- the cases and approvals they hold when they go away move to the delegate.
+
+A delegate only takes a case in a project where they can decide cases and
+when they aren't already part of that case. Anything the delegate can't
+take stays put and escalates before its deadline. Each hand-over is
+recorded as `delegated` in the case history and the delegate is alerted.
+
+API: `GET`/`PUT`/`DELETE /api/me/away` (`{"away_until": "...",
+"delegate_user_id": "..."}`) and `GET /api/me/delegate-candidates`.
