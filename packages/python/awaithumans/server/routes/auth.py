@@ -14,6 +14,7 @@ dashboard uses `/api/setup/status` to distinguish first-run (show the
 from __future__ import annotations
 
 import logging
+import urllib.parse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -46,6 +47,8 @@ from awaithumans.server.core.slack_handoff import (
 )
 from awaithumans.server.db.connection import get_session
 from awaithumans.server.schemas.auth import LoginRequest, MeResponse
+from awaithumans.server.schemas.project import ProjectAccess
+from awaithumans.server.services.membership_service import projects_for_user
 from awaithumans.server.services.user_service import (
     create_user,
     get_user,
@@ -167,6 +170,11 @@ async def me(
         email=user.email,
         display_name=user.display_name,
         is_operator=user.is_operator,
+        is_platform_auditor=user.is_platform_auditor,
+        projects=[
+            ProjectAccess(id=p.id, slug=p.slug, name=p.name, permissions=sorted(perms))
+            for p, perms in await projects_for_user(session, user_id=user.id)
+        ],
     )
 
 
@@ -189,6 +197,11 @@ async def slack_handoff(
     URL is not a privilege escalator — it always mints a session for
     user_id `u` exactly.
     """
+    if settings.DECISIONS_DASHBOARD_ONLY:
+        # Links in messages sent before the policy was switched on:
+        # open the case behind the normal sign-in, never sign in by link.
+        return RedirectResponse(url=f"/task?id={urllib.parse.quote(t)}", status_code=303)
+
     try:
         verify_handoff(user_id=u, task_id=t, exp_unix=e, signature=s)
     except InvalidHandoffError as exc:
@@ -255,15 +268,20 @@ async def email_handoff(
     email isn't a registered reviewer yet.
 
     Auto-provisioning: if no directory user has the recipient's email,
-    we create a passwordless reviewer on first click. Same trust
-    boundary as task creation — the agent's `notify=` already
-    expressed intent to delegate to that address. Operators can
-    deactivate or delete the row later if they don't want it.
+    we create a passwordless user on first click so they can sign in.
+    That user has NO project membership, so they can't see or decide
+    any case until a project admin adds them — an email link is never
+    a way into a project.
 
     The minted session is for that user exactly. The URL is not a
-    privilege escalator — auto-created users are reviewers, never
-    operators.
+    privilege escalator — auto-created users get no platform role and
+    no project permissions.
     """
+    if settings.DECISIONS_DASHBOARD_ONLY:
+        # Links in messages sent before the policy was switched on:
+        # open the case behind the normal sign-in, never sign in by link.
+        return RedirectResponse(url=f"/task?id={urllib.parse.quote(t)}", status_code=303)
+
     try:
         verify_email_handoff(recipient=to, task_id=t, exp_unix=e, signature=s)
     except InvalidEmailHandoffError as exc:
@@ -317,14 +335,10 @@ async def email_handoff(
             "to re-add you to the directory.",
         )
 
-    # Claim the task for the recipient when nobody owns it yet.
-    # Without this, the auto-provisioned reviewer would land on the
-    # dashboard and immediately see "Couldn't load task" — they're
-    # signed in but `require_task_read` denies them because they're
-    # neither operator nor assignee. The handoff URL is itself proof
-    # they had access to the email; promoting them to assignee on
-    # first click is the same intent shape the Slack DM flow
-    # encodes via the implicit-assignee derivation at create time.
+    # Claim the task for the recipient when nobody owns it yet — but
+    # only if they hold decide_cases in the task's project (checked
+    # inside). Members who can decide land straight on their case;
+    # anyone else signs in and sees that they have no access.
     await _claim_task_for_recipient_if_unassigned(
         session, task_id=t, user_id=user.id, user_email=normalized_email
     )
@@ -357,15 +371,30 @@ async def _claim_task_for_recipient_if_unassigned(
     is exceedingly rare for email (typical notify list is one address)
     but we still race-safe via the WHERE clause.
 
-    Best-effort: if the task was deleted, terminal, or already assigned
-    we no-op. The handoff still mints the session — operators who want
-    to read other people's tasks are operators, not auto-provisioned
-    reviewers.
+    Best-effort: if the task was deleted, terminal, or already assigned,
+    or the recipient can't decide in its project, we no-op. The handoff
+    still mints the session; what they can see is governed by their
+    project permissions.
     """
     from sqlalchemy import update
 
-    from awaithumans.server.db.models import Task
+    from awaithumans.server.db.models import Task, User
+    from awaithumans.server.services.task_router_eligibility import is_eligible
     from awaithumans.utils.constants import TERMINAL_STATUSES_SET
+
+    # Only members who may decide in the task's project can claim it —
+    # an email link must not be a way into a project.
+    task = await session.get(Task, task_id)
+    user = await session.get(User, user_id)
+    if task is None or user is None or task.project_id is None:
+        return
+    if not await is_eligible(session, project_id=task.project_id, user=user):
+        logger.info(
+            "Email handoff: user=%s not eligible in project of task=%s; not claiming",
+            user_id,
+            task_id,
+        )
+        return
 
     result = await session.execute(
         update(Task)

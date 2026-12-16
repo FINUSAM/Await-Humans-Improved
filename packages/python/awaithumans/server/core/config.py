@@ -133,15 +133,32 @@ class Settings(BaseSettings):
     PAYLOAD_KEY: str | None = None  # AES-256-GCM encryption key
     MAX_PAYLOAD_SIZE_MB: int = 5
 
-    # NOTE: We deliberately do NOT carry a `WEBHOOK_SECRET` setting any
-    # more. An earlier version had `WEBHOOK_SECRET: str =
-    # "awaithumans-dev-secret"` — unused but a footgun: as soon as any
-    # outbound-webhook signing code referenced it, every deployment
-    # that didn't override the env var would HMAC with a value
-    # publicly visible in the GitHub repo. If outbound webhook signing
-    # is reintroduced, declare the field as `str | None = None` and
-    # fail-fast in `app.py` when the dependent code path runs without
-    # an explicit operator-set value, mirroring the PAYLOAD_KEY guard.
+    # Dedicated root for outbound webhook signatures (see
+    # utils/webhook_signing.py). Receivers hold this instead of
+    # PAYLOAD_KEY, so a compromised receiver can't forge sessions or
+    # decrypt data. `_PREVIOUS` is accepted on verify only (rotation).
+    # Deliberately no default: an earlier `WEBHOOK_SECRET =
+    # "awaithumans-dev-secret"` default would have signed with a value
+    # public in the repo. Unset → legacy PAYLOAD_KEY fallback + boot
+    # warning (app.py).
+    WEBHOOK_SECRET: str | None = None
+    WEBHOOK_SECRET_PREVIOUS: str | None = None
+
+    # ── Where decisions are made ─────────────────────────────────────
+    # True (this fork's default): cases are decided only in the
+    # dashboard, by their assignee, after a normal sign-in. Slack and
+    # email only notify: no approve/reject buttons, no Slack modals,
+    # no magic links, no sign-in-by-link handoffs, and embedded forms
+    # can't submit. A forwarded message therefore can't decide or sign
+    # anyone in. False restores the upstream channel behaviour (the
+    # assignee-only rule still applies on every channel).
+    DECISIONS_DASHBOARD_ONLY: bool = True
+
+    # Slack DM + email to a person when a case reaches them: assigned,
+    # waiting on their approval, sent back, reminder, escalated, or
+    # covered for someone away. Sent only to the person, never with the
+    # payload: just the title, deadline and a link to the dashboard.
+    CASE_ALERTS_ENABLED: bool = True
 
     # ── Dashboard embedding ──────────────────────────────────────────
     # See docs/superpowers/specs/2026-05-06-dashboard-embedding-design.md

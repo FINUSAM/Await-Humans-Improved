@@ -10,6 +10,7 @@ import {
 	type FormValue,
 } from "@/components/form-renderer";
 import { Markdown, looksRich } from "@/components/markdown";
+import { EMBED_DECISIONS_DASHBOARD_ONLY } from "@/lib/constants";
 import { EmbedFetchError, embedFetch } from "@/lib/embed/api";
 import { postEmbed } from "@/lib/embed/post-message";
 import { extractEmbedToken } from "@/lib/embed/token";
@@ -142,7 +143,13 @@ function EmbedTaskInner() {
 			});
 		} catch (e) {
 			const code = e instanceof EmbedFetchError ? e.code : "internal";
-			const message = e instanceof Error ? e.message : "Unknown error";
+			const raw = e instanceof Error ? e.message : "Unknown error";
+			// The server decides cases only in the dashboard (the fork's
+			// default); embedded forms can show a case but not submit it.
+			const message =
+				code === EMBED_DECISIONS_DASHBOARD_ONLY
+				? "Decisions on this case are made in the awaithumans dashboard."
+				: raw;
 			setError(message);
 			postEmbed(parentOriginRef.current, {
 				type: "task.error",

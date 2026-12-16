@@ -212,6 +212,28 @@ describe("happy path", () => {
 		});
 	});
 
+	it("translates assignTo accessLevel / userId into snake_case", async () => {
+		// The router reads `access_level` / `user_id`. Passing camelCase
+		// through routed by role alone and left userId tasks unassigned.
+		const fetchMock = installFetchSequence([
+			makeResponse(200, { id: "t", status: "created" }),
+			makeResponse(200, { status: "completed", response: { approved: true } }),
+			makeResponse(200, { id: "t2", status: "created" }),
+			makeResponse(200, { status: "completed", response: { approved: true } }),
+		]);
+
+		await awaitHuman({
+			...BASE_OPTIONS,
+			assignTo: { role: "analyst", accessLevel: "senior" },
+		});
+		await awaitHuman({ ...BASE_OPTIONS, assignTo: { userId: "u_123" } });
+
+		const first = JSON.parse(fetchMock.mock.calls[0][1].body);
+		const second = JSON.parse(fetchMock.mock.calls[2][1].body);
+		expect(first.assign_to).toEqual({ role: "analyst", access_level: "senior" });
+		expect(second.assign_to).toEqual({ user_id: "u_123" });
+	});
+
 	it("translates verifier camelCase fields into snake_case wire shape", async () => {
 		// The server's Pydantic VerifierConfig expects snake_case keys.
 		// Without translation the SDK silently drops `maxAttempts` /

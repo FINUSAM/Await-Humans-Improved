@@ -17,16 +17,31 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from awaithumans.server.db.models import AuditEntry, Task, TaskStatus, User
+from awaithumans.server.db.models import (
+    AuditEntry,
+    SlackTaskMessage,
+    Task,
+    TaskApproval,
+    TaskStatus,
+    User,
+    WebhookDelivery,
+)
+from awaithumans.server.services import approval_service, escalation_service
+from awaithumans.server.services.approval_chain import action_fingerprint, normalize_chain
 from awaithumans.server.services.exceptions import (
     TaskAlreadyClaimedError,
+    TaskAlreadyExistsError,
     TaskAlreadyTerminalError,
+    TaskAwaitingApprovalError,
+    TaskNotAssignedToCallerError,
     TaskNotFoundError,
 )
+from awaithumans.server.services.project_service import ensure_default_project
 from awaithumans.server.services.task_router import (
     derive_implicit_assignee,
     resolve_assign_to,
 )
+from awaithumans.server.services.task_scope import TaskScope, apply_scope
 from awaithumans.server.services.task_verifier import (
     VerifierOutcome,
     audit_action_for,
@@ -55,6 +70,11 @@ async def create_task(
     task_metadata: dict[str, str] | None = None,
     initial_response: dict | None = None,
     redact_response_after_submit: bool = False,
+    project_id: str | None = None,
+    created_by_agent_key_id: str | None = None,
+    approvals: list[dict[str, Any]] | None = None,
+    action: dict[str, Any] | None = None,
+    escalation: dict[str, Any] | None = None,
 ) -> tuple[Task, bool]:
     """Create a new task, or return the existing one if idempotency key matches.
 
@@ -76,13 +96,22 @@ async def create_task(
     # resumable across agent restarts.
     existing = await _find_task_by_idempotency_key(session, idempotency_key)
     if existing is not None:
+        if project_id is not None and existing.project_id != project_id:
+            # Same key used from another project: don't leak that task.
+            raise TaskAlreadyExistsError(existing.id, idempotency_key)
         return existing, False
+
+    if project_id is None:
+        project_id = (await ensure_default_project(session)).id
+    approval_chain = await approval_service.check_chain_for_project(
+        session, project_id, normalize_chain(approvals)
+    )
 
     # Route: resolve assign_to -> a specific user (or None for unassigned).
     # The router bumps last_assigned_at on the picked user within this
     # session; committing the task and the bump together keeps Option C
     # fairness in step with task creation.
-    route = await resolve_assign_to(session, assign_to)
+    route = await resolve_assign_to(session, assign_to, project_id)
 
     # If the developer didn't pin an assignee but DID `notify=` a
     # specific person via Slack, treat that person as the assignee.
@@ -91,13 +120,15 @@ async def create_task(
     # dashboard's "Assigned to" stays empty AND the Slack auth
     # check rejects her submission. See `derive_implicit_assignee`.
     if route.user_id is None and route.email is None:
-        implicit = await derive_implicit_assignee(session, notify)
+        implicit = await derive_implicit_assignee(session, notify, project_id)
         if implicit.user_id is not None or implicit.email is not None:
             route = implicit
 
     # Create the task
     now = datetime.now(timezone.utc)
     new_task = Task(
+        project_id=project_id,
+        created_by_agent_key_id=created_by_agent_key_id,
         task=task,
         payload=payload,
         payload_schema=payload_schema,
@@ -115,12 +146,16 @@ async def create_task(
         task_metadata=task_metadata,
         initial_response=initial_response,
         redact_response_after_submit=redact_response_after_submit,
+        approval_chain=approval_chain,
+        action=action,
+        action_fingerprint=action_fingerprint(action),
+        escalation_policy=escalation_service.normalize_policy(escalation),
         status=TaskStatus.CREATED,
         created_at=now,
         updated_at=now,
         timeout_at=now + timedelta(seconds=timeout_seconds),
     )
-    session.add(new_task)
+    await escalation_service.reschedule(session, new_task, now)
 
     # Audit entry
     audit = AuditEntry(
@@ -169,12 +204,15 @@ async def list_tasks(
     terminal: bool = False,
     limit: int = 50,
     offset: int = 0,
+    scope: TaskScope | None = None,
+    project_id: str | None = None,
 ) -> list[Task]:
     """List tasks with optional filters.
 
-    `assigned_to_user_id` is the authoritative scope for non-operator
-    callers — it filters on the resolved directory user ID stamped at
-    routing time, which is stable across email changes and works for
+    `scope` is the caller's visibility (see core/task_auth.py) and is
+    always applied first. `assigned_to_user_id` narrows further — it
+    filters on the resolved directory user ID stamped at routing time, which
+    is stable across email changes and works for
     Slack-only users (where `assigned_to_email` is null).
 
     `assigned_to_query` is a broad search the dashboard uses for the
@@ -199,6 +237,9 @@ async def list_tasks(
     "show only unassigned."
     """
     query = select(Task).order_by(Task.created_at.desc()).limit(limit).offset(offset)
+    query = apply_scope(query, scope)
+    if project_id is not None:
+        query = query.where(Task.project_id == project_id)
     if status is not None:
         query = query.where(Task.status == status)
     elif terminal:
@@ -338,8 +379,15 @@ async def complete_task(
     channel: str | None = None,
     embed_sub: str | None = None,
     embed_jti: str | None = None,
+    assignee_user_id: str | None = None,
 ) -> Task:
     """Complete a task with the human's response.
+
+    `assignee_user_id`, when given, makes the write conditional on the
+    task still being assigned to that user — so a reassign that lands
+    between the route's permission check and this write (or during a
+    slow verifier call) can't let the previous assignee decide.
+    Raises `TaskNotAssignedToCallerError` in that case.
 
     First-writer-wins: if the task is already terminal (e.g., timed out),
     raises TaskAlreadyTerminalError.
@@ -370,6 +418,10 @@ async def complete_task(
 
     if task.status in TERMINAL_STATUSES_SET:
         raise TaskAlreadyTerminalError(task_id, task.status)
+    if assignee_user_id is not None and task.assigned_to_user_id != assignee_user_id:
+        raise TaskNotAssignedToCallerError(task_id)
+    if task.approval_chain and task.approval_stage != 0:
+        raise TaskAwaitingApprovalError(task_id)
 
     verifier_outcome: VerifierOutcome | None = None
     final_response = response
@@ -424,26 +476,48 @@ async def complete_task(
         update_values["verifier_result"] = verifier_outcome.result.model_dump()
         update_values["verification_attempt"] = verifier_outcome.new_attempt
 
+    # Approval chain: an accepted decision goes to the review stages
+    # instead of completing the case (see services/approval_service.py).
+    to_review = bool(task.approval_chain) and target_status == TaskStatus.COMPLETED
+    if to_review:
+        target_status = TaskStatus.SUBMITTED
+        update_values.pop("completed_at", None)
+        update_values.update(
+            status=TaskStatus.SUBMITTED,
+            response=None,
+            proposed_response=final_response,
+            approval_stage=1,
+        )
+
     # Atomic update — only succeeds if status is still non-terminal.
     # Note: verification can take seconds (LLM call) before we get here;
     # if the task got cancelled / timed-out during the verifier call,
     # this safely no-ops via the rowcount check.
-    result = await session.execute(
+    stmt = (
         update(Task)
         .where(Task.id == task_id)
         .where(Task.status.notin_(list(TERMINAL_STATUSES_SET)))
-        .values(**update_values)
     )
+    if assignee_user_id is not None:
+        stmt = stmt.where(Task.assigned_to_user_id == assignee_user_id)
+    if task.approval_chain:
+        stmt = stmt.where(Task.approval_stage == 0)
+    result = await session.execute(stmt.values(**update_values))
 
     if result.rowcount == 0:
-        # Race condition: another writer got there first
+        # Race condition: another writer got there first, or the case
+        # was reassigned while we were verifying.
         await session.refresh(task)
+        if task.status not in TERMINAL_STATUSES_SET:
+            raise TaskNotAssignedToCallerError(task_id)
         raise TaskAlreadyTerminalError(task_id, task.status)
 
     # Audit entry — one per submission. When the verifier rejected,
     # we record the rejection action AND the reason so the audit trail
     # tells the full story without joining against verifier_result.
-    audit_action = audit_action_for(target_status, verifier_outcome)
+    audit_action = (
+        "submitted_for_approval" if to_review else audit_action_for(target_status, verifier_outcome)
+    )
     audit_extra: dict[str, Any] = {}
     # Honour `redact_payload` here too — the audit trail is operator-
     # facing but ends up in logs, exports, and the dashboard. When the
@@ -475,6 +549,10 @@ async def complete_task(
         extra_data=audit_extra or None,
     )
     session.add(audit)
+    if to_review:
+        await approval_service.record_submission(
+            session, task, proposed_response=final_response, user_id=completed_by_user_id
+        )
     await session.commit()
 
     await session.refresh(task)
@@ -568,7 +646,13 @@ async def delete_task(session: AsyncSession, task_id: str) -> bool:
     and dropping them would erase evidence the operator may later need.
 
     Returns True if a row was removed, False if the task_id didn't exist.
+
+    Rows that reference the task (approvals, queued webhook deliveries,
+    Slack message pointers) go first — Postgres enforces those foreign
+    keys. Case events and audit entries stay.
     """
+    for model in (TaskApproval, WebhookDelivery, SlackTaskMessage):
+        await session.execute(delete(model).where(model.task_id == task_id))  # type: ignore[attr-defined]
     result = await session.execute(delete(Task).where(Task.id == task_id))
     await session.commit()
     return result.rowcount > 0

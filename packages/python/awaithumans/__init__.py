@@ -62,8 +62,10 @@ from awaithumans.errors import (
 )
 from awaithumans.instance import AwaitHumans, get_default_client, set_default_client
 from awaithumans.types import (
+    ApprovalStage,
     AssignTo,
     AwaitHumanOptions,
+    EscalationPolicy,
     HumanIdentity,
     TaskRecord,
     TaskStatus,
@@ -71,6 +73,7 @@ from awaithumans.types import (
     VerifierConfig,
     VerifierResult,
 )
+from awaithumans.utils.event_signing import verify_event_signature
 
 # camelCase aliases per Pillar 12 rev 3 dual-naming. Same function
 # objects, second name.
@@ -170,7 +173,10 @@ __all__ = [
     "embed_token_sync",
     "EmbedTokenResult",
     # core types
+    "ApprovalStage",
     "AssignTo",
+    "EscalationPolicy",
+    "verify_event_signature",
     "AwaitHumanOptions",
     "HumanIdentity",
     "TaskRecord",

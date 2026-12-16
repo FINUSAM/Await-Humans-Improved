@@ -25,6 +25,7 @@ from awaithumans.server.channels.email.templates import (
     notification_text,
 )
 from awaithumans.server.channels.email.transport.base import EmailMessage
+from awaithumans.server.core.config import settings
 
 
 def _magic_link_url(public_url: str, token: str) -> str:
@@ -99,7 +100,8 @@ def _buttons_for_form(
     stamp `completed_by_email` on the task. Without it, the audit
     log shows "—" for every email completion.
     """
-    if form is None:
+    if form is None or settings.DECISIONS_DASHBOARD_ONLY:
+        # Dashboard-only decisions: no one-click answers in the email.
         return []
 
     field = _find_single_input_primitive(form)
@@ -184,7 +186,8 @@ def build_notification_email(
     `handoff_exp_unix` (when provided) signs the "Review in dashboard"
     URL so the recipient lands authenticated even if they don't have
     a dashboard password yet — the endpoint auto-provisions a
-    reviewer on first click. Pass `task.timeout_at` so the link
+    user on first click (with no project access until a project
+    admin adds them). Pass `task.timeout_at` so the link
     expires when the task does. None falls back to the unsigned
     URL (existing behavior — recipients with no session bounce to
     /login).

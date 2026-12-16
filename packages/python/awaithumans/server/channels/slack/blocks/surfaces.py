@@ -153,9 +153,7 @@ def task_metadata_blocks(
     items = list(metadata.items())[:_METADATA_MAX_ENTRIES]
     overflow = len(metadata) - len(items)
 
-    line = " · ".join(
-        f"*{k}*: {truncate(str(v), _METADATA_VALUE_MAX)}" for k, v in items
-    )
+    line = " · ".join(f"*{k}*: {truncate(str(v), _METADATA_VALUE_MAX)}" for k, v in items)
     if overflow > 0:
         line += f" · _+{overflow} more_"
 
@@ -177,8 +175,14 @@ def open_review_message_blocks(
     broadcast: bool = False,
     claim_button_action_id: str | None = None,
     task_metadata: dict[str, str] | None = None,
+    allow_slack_form: bool = True,
 ) -> list[dict[str, Any]]:
     """Initial message posted to a channel/user when a task is created.
+
+    `allow_slack_form=False` (decisions are dashboard-only) drops the
+    "Open in Slack" button: the message notifies and links out, and a
+    broadcast keeps only "Claim this task", which assigns without
+    deciding.
 
     Always includes a "Review in dashboard" link-out. If the form is
     fully Slack-renderable, also includes an "Open in Slack" button
@@ -191,7 +195,9 @@ def open_review_message_blocks(
     response — see routes/slack/interactions.py.
     """
     text = f"*New task to review:* {truncate(task_title, _MESSAGE_TITLE_MAX)}"
-    if unsupported_fields:
+    if not allow_slack_form:
+        text += "\n_Decide this case in the dashboard._"
+    elif unsupported_fields:
         text += (
             f"\n_Contains {len(unsupported_fields)} field(s) that must "
             "be completed in the dashboard._"
@@ -212,7 +218,7 @@ def open_review_message_blocks(
                 "value": task_id,
             }
         )
-    elif not unsupported_fields:
+    elif allow_slack_form and not unsupported_fields:
         elements.append(
             {
                 "type": "button",

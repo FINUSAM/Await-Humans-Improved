@@ -21,6 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaithumans.server.core.password import hash_password
 from awaithumans.server.db.models import User
+from awaithumans.server.services import access_log_service
+from awaithumans.server.services.access_log_service import Actor
 from awaithumans.server.services.exceptions import (
     LastOperatorError,
     UserAlreadyExistsError,
@@ -29,6 +31,8 @@ from awaithumans.server.services.exceptions import (
 )
 
 logger = logging.getLogger("awaithumans.server.services.user")
+
+_PLATFORM_FLAGS = frozenset({"is_operator", "is_platform_auditor"})
 
 
 def _now() -> datetime:
@@ -79,6 +83,7 @@ async def create_user(
     access_level: str | None = None,
     pool: str | None = None,
     is_operator: bool = False,
+    is_platform_auditor: bool = False,
     password: str | None = None,
     active: bool = True,
 ) -> User:
@@ -94,6 +99,7 @@ async def create_user(
         access_level=access_level,
         pool=pool,
         is_operator=is_operator,
+        is_platform_auditor=is_platform_auditor,
         password_hash=hash_password(password) if password else None,
         active=active,
     )
@@ -207,6 +213,7 @@ async def list_users(
 async def update_user(
     session: AsyncSession,
     user_id: str,
+    actor: Actor | None = None,
     **changes: Any,
 ) -> User:
     """Patch a user. Unknown keys are ignored.
@@ -246,9 +253,25 @@ async def update_user(
         "access_level",
         "pool",
         "is_operator",
+        "is_platform_auditor",
         "active",
         "password_hash",
     }
+    # Platform-role changes go to the access log (platform-level entry).
+    flag_changes = {
+        k: {"before": getattr(row, k), "after": v}
+        for k, v in changes.items()
+        if k in _PLATFORM_FLAGS and getattr(row, k) != v
+    }
+    if flag_changes:
+        access_log_service.record(
+            session,
+            actor=actor or Actor(kind="admin_token"),
+            action="platform_role_changed",
+            target_user_id=row.id,
+            before={k: c["before"] for k, c in flag_changes.items()},
+            after={k: c["after"] for k, c in flag_changes.items()},
+        )
     for k, v in changes.items():
         if k in updatable:
             setattr(row, k, v)

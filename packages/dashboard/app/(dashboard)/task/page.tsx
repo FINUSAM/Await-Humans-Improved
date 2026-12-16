@@ -10,12 +10,12 @@ import {
 	completeTask,
 	cancelTask,
 	claimTask,
-	deleteTask,
 	type MeResponse,
 	type Task,
 	type AuditEntry,
 } from "@/lib/server";
 import { assigneeLabel, cn, completedByLabel, formatRelativeTime } from "@/lib/utils";
+import { permissionsIn, projectName } from "@/lib/permissions";
 import {
 	IDEMPOTENCY_KEY_DISPLAY_LENGTH,
 	SECONDS_PER_MINUTE,
@@ -35,6 +35,8 @@ import {
 	type FormValue,
 } from "@/components/form-renderer";
 import { SubmittedResponse } from "@/components/submitted-response";
+import { ApprovalPanel } from "@/components/tasks/approval-panel";
+import { ReassignControl } from "@/components/tasks/reassign-control";
 import { applyOptimisticRedaction } from "./optimistic-redact";
 
 /**
@@ -99,9 +101,9 @@ function TaskDetailPageInner() {
 	const loadTask = async () => {
 		try {
 			setError(null);
-			// Fetch /me alongside the task so we can decide whether to
-			// show the "you're stepping in" banner without a second
-			// round-trip after the form renders.
+			// Fetch /me alongside the task so we know whether the viewer
+			// is the assignee (only they get the response form) without
+			// a second round-trip.
 			//
 			// Audit + /me are tolerant: a 403 on either (e.g. a
 			// non-operator assignee whose audit perms regress, or a
@@ -155,10 +157,9 @@ function TaskDetailPageInner() {
 			const responseBody = task.form_definition
 				? buildResponseValue(task.form_definition, formData)
 				: formData;
-			await completeTask(task.id, {
-				response: responseBody,
-				completed_via_channel: "dashboard",
-			});
+			// The server records who decided and via which channel from
+			// the session; nothing about attribution comes from here.
+			await completeTask(task.id, { response: responseBody });
 
 			// AwaitVerify: when the task carries the redaction flag,
 			// flip to the "Response delivered" placeholder
@@ -212,65 +213,56 @@ function TaskDetailPageInner() {
 		}
 	};
 
-	const handleDelete = async () => {
-		if (!task) return;
-		const confirmed = window.confirm(
-			`Delete this task? The row will be removed from the DB. ` +
-				`Audit entries stay as a historical record.`,
-		);
-		if (!confirmed) return;
-		try {
-			await deleteTask(task.id);
-			router.push("/");
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to delete");
-		}
-	};
-
 	const isTerminal = task?.status
 		? TERMINAL_STATUSES.includes(task.status)
 		: false;
 
-	// Operator stepping in: someone else owns this task, but the operator
-	// is the omnipotent admin tier and can submit on their behalf. Surface
-	// this in the UI so the audit trail's `completed_by_email` can be
-	// reconciled with the assignee at a glance.
+	// What the viewer may do here comes from their permissions in this
+	// case's project (the server enforces the same rules):
+	// - decide: the assignee, holding `decide_cases` — nobody decides
+	//   on someone else's behalf
+	// - claim: `decide_cases`, on an unassigned case
+	// - reassign: `reassign_cases`
+	// - cancel: `cancel_cases`
+	// Platform admins get nothing implicitly; hard delete is API-only
+	// (admin token), so the dashboard never offers it.
+	const perms = permissionsIn(me, task?.project_id);
+	const mayDecide = perms.has("decide_cases");
+	const isAssignee = !!task && !!me && task.assigned_to_user_id === me.user_id;
 	const assigneeText = task ? assigneeLabel(task) : null;
-	const steppingIn =
-		!!me?.is_operator &&
-		!isTerminal &&
-		!!task &&
-		((task.assigned_to_email !== null &&
-			task.assigned_to_email !== me.email) ||
-			(task.assigned_to_user_id !== null &&
-				task.assigned_to_user_id !== me.user_id));
+	const isAssigned =
+		!!task && (task.assigned_to_user_id !== null || task.assigned_to_email !== null);
+	// With an approval chain, stage 0 is the analyst's decision; after
+	// that the case is with the reviewers (ApprovalPanel).
+	const hasChain = !!task && !!task.approval_chain && task.approval_chain.length > 0;
+	const inReview = hasChain && !!task && task.approval_stage > 0 && !isTerminal;
+	const canReassign = !!task && !isTerminal && perms.has("reassign_cases");
+	// Shown to everyone else who can see an open, assigned case.
+	const assignedElsewhere =
+		!!task && !isTerminal && isAssigned && !isAssignee && !inReview;
 
 	// Claim is available when (a) the task is non-terminal, (b) no one
-	// is assigned yet, and (c) the viewer is an operator (the only role
-	// the server's /claim route accepts). The button hides itself once
+	// is assigned yet, and (c) the viewer can decide in this project (the
+	// server's /claim route requires `decide_cases`). The button hides itself once
 	// a claim succeeds since `assigned_to_user_id` flips non-null on the
 	// next loadTask() refresh.
 	const canClaim =
 		!!task &&
-		!!me?.is_operator &&
+		mayDecide &&
 		!isTerminal &&
 		task.assigned_to_user_id === null &&
 		task.assigned_to_email === null;
 
-	// Whether to render the response form. Submitting requires the
-	// viewer to be the assignee OR an operator (per `/complete` auth).
-	// Without the `is_operator` branch, every operator who navigated to
-	// an unassigned task — even one they JUST claimed — would see the
-	// form disappear momentarily. With it, claimed-by-me tasks render
-	// the form right away.
+	// Whether to render the response form — mirrors `/complete` auth.
 	const canSubmitResponse =
 		!!task &&
 		!isTerminal &&
+		!inReview &&
 		!!task.form_definition &&
-		!!me &&
-		(me.is_operator ||
-			task.assigned_to_user_id === me.user_id ||
-			task.assigned_to_email === me.email);
+		mayDecide &&
+		isAssignee;
+
+	const canCancel = !!task && !isTerminal && perms.has("cancel_cases");
 
 	if (loading) {
 		return <TerminalSpinner label="awaiting task" size="md" />;
@@ -313,6 +305,11 @@ function TaskDetailPageInner() {
 					)}
 					<div className="flex items-center gap-3 mt-2">
 						<StatusBadge status={task.status} />
+						{projectName(me, task.project_id) && (
+							<span className="text-[11px] font-mono text-white/45 px-1.5 py-0.5 rounded bg-white/5">
+								{projectName(me, task.project_id)}
+							</span>
+						)}
 						<span className="text-white/30 text-xs font-mono">{task.id}</span>
 						<CopyButton code={task.id} />
 					</div>
@@ -327,7 +324,7 @@ function TaskDetailPageInner() {
 							Claim task
 						</button>
 					)}
-					{!isTerminal && (
+					{canCancel && (
 						<button
 							type="button"
 							onClick={handleCancel}
@@ -336,13 +333,6 @@ function TaskDetailPageInner() {
 							Cancel Task
 						</button>
 					)}
-					<button
-						type="button"
-						onClick={handleDelete}
-						className="px-3 py-1.5 text-sm rounded-md border border-white/15 text-white/50 hover:text-red-400 hover:border-red-400/40 hover:bg-red-400/5 transition-colors"
-					>
-						Delete
-					</button>
 				</div>
 			</div>
 
@@ -439,26 +429,32 @@ function TaskDetailPageInner() {
 						</div>
 					)}
 
+					{/* Someone else's case: explain why there's no form. */}
+					{assignedElsewhere && (
+						<div className="border border-white/10 rounded-lg p-5 bg-white/[0.02] text-sm text-white/60">
+							Assigned to{" "}
+							<span className="font-mono text-white/80">{assigneeText}</span>.
+							Only they can decide this case
+							{canReassign ? " — reassign it if someone else should." : "."}
+						</div>
+					)}
+
+					{hasChain && (
+						<ApprovalPanel
+							task={task}
+							myUserId={me?.user_id ?? null}
+							canReassign={canReassign}
+							onChanged={loadTask}
+							onError={setError}
+						/>
+					)}
+
 					{/* Response Form (only when the viewer is allowed to submit) */}
 					{canSubmitResponse && (
 						<div className="border border-brand/20 rounded-lg p-5 bg-brand/5">
 							<Eyebrow as="h2" size="md" tone="brand" weight="semibold" className="block mb-4">
 								Your Response
 							</Eyebrow>
-							{steppingIn && assigneeText && (
-								<div className="mb-4 rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs text-amber-200/90">
-									<span className="font-mono text-amber-300">⚠</span>{" "}
-									Assigned to{" "}
-									<span className="font-mono">{assigneeText}</span>
-									{" · "}you're submitting as operator
-									{me?.email && (
-										<span className="text-amber-200/60">
-											{" "}
-											({me.email})
-										</span>
-									)}
-								</div>
-							)}
 							<FormRenderer
 								// `canSubmitResponse` already gates on form_definition
 								// being non-null; the type system doesn't carry that
@@ -474,7 +470,11 @@ function TaskDetailPageInner() {
 								disabled={submitting}
 								className="mt-6 px-6 py-2.5 bg-brand text-black font-semibold text-sm rounded-md hover:bg-brand/90 disabled:opacity-50 transition-colors"
 							>
-								{submitting ? "Submitting..." : "Submit Response"}
+								{submitting
+									? "Submitting..."
+									: hasChain
+										? "Submit for approval"
+										: "Submit Response"}
 							</button>
 						</div>
 					)}
@@ -541,11 +541,34 @@ function TaskDetailPageInner() {
 							) : (
 								<span className="italic">unassigned</span>
 							)}
+							{canReassign && !inReview && (
+								<>
+									{" · "}
+									<ReassignControl
+										taskId={task.id}
+										currentAssigneeId={task.assigned_to_user_id}
+										onReassigned={loadTask}
+										onError={setError}
+									/>
+								</>
+							)}
 						</div>
 						<div>
 							<span className="text-white/50">Timeout:</span>{" "}
 							{Math.round(task.timeout_seconds / SECONDS_PER_MINUTE)} minutes
 						</div>
+						{!isTerminal && task.escalated_at && (
+							<div>
+								<span className="text-white/50">Escalated:</span>{" "}
+								{new Date(task.escalated_at).toLocaleString()}
+							</div>
+						)}
+						{!isTerminal && !task.escalated_at && task.escalate_at && (
+							<div>
+								<span className="text-white/50">Escalates:</span>{" "}
+								{new Date(task.escalate_at).toLocaleString()}
+							</div>
+						)}
 						<div>
 							<span className="text-white/50">Created:</span>{" "}
 							{new Date(task.created_at).toLocaleString()}

@@ -6,6 +6,8 @@ Covers:
   - Second clicker gets an ephemeral "already claimed by X" message
   - Unknown Slack user (not in directory) gets an ephemeral "ask your
     operator to add you" message without claiming
+  - Directory user who isn't a decide_cases member of the task's project
+    gets an ephemeral refusal without claiming
   - Claim on an already-terminal task → ephemeral "already completed"
 """
 
@@ -31,6 +33,7 @@ from awaithumans.server.app import create_app
 from awaithumans.server.channels.slack import client as client_module
 from awaithumans.server.core import encryption
 from awaithumans.server.core.config import settings
+from awaithumans.server.core.permissions import Preset
 from awaithumans.server.db.connection import get_session
 from awaithumans.server.db.models import (  # noqa: F401 — register
     AuditEntry,
@@ -42,6 +45,11 @@ from awaithumans.server.db.models import (  # noqa: F401 — register
 from awaithumans.server.services.task_service import complete_task, create_task
 from awaithumans.server.services.user_service import create_user
 from awaithumans.utils.constants import SLACK_ACTION_CLAIM_TASK
+from tests.support.projects import grant_async
+
+# Upstream channel decisions, kept behind DECISIONS_DASHBOARD_ONLY=False.
+pytestmark = pytest.mark.usefixtures("legacy_channel_decisions")
+
 
 SIGNING_SECRET = "test-signing-secret"
 
@@ -204,9 +212,10 @@ async def _seed_task_and_user(
     *,
     slack_team_id: str,
     slack_user_id: str,
+    member: bool = True,
 ) -> tuple[str, str]:
     """Create a directory user + broadcast-eligible task. Returns
-    (task_id, user_id)."""
+    (task_id, user_id). `member` → reviewer in the default project."""
     override = client._transport.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
     async for s in override():
         user = await create_user(
@@ -216,6 +225,8 @@ async def _seed_task_and_user(
             display_name="Alice",
             role="reviewer",
         )
+        if member:
+            await grant_async(s, user.id, Preset.REVIEWER)
         task, _ = await create_task(
             s,
             task="Approve refund",
@@ -302,20 +313,15 @@ async def test_second_claim_is_ephemeral_error(
     # "Could not refresh instance" error (detached row).
     override = client._transport.app.dependency_overrides[get_session]
     async for s in override():
-        await create_user(
-            s,
-            slack_team_id="T_ACME",
-            slack_user_id="U_ALICE",
-            display_name="Alice",
-            role="reviewer",
-        )
-        await create_user(
-            s,
-            slack_team_id="T_ACME",
-            slack_user_id="U_BOB",
-            display_name="Bob",
-            role="reviewer",
-        )
+        for slack_id, name in (("U_ALICE", "Alice"), ("U_BOB", "Bob")):
+            u = await create_user(
+                s,
+                slack_team_id="T_ACME",
+                slack_user_id=slack_id,
+                display_name=name,
+                role="reviewer",
+            )
+            await grant_async(s, u.id, Preset.REVIEWER)
         task, _ = await create_task(
             s,
             task="Approve refund",
@@ -444,3 +450,36 @@ async def test_claim_on_terminal_task_ephemeral_error(
     assert len(ephemeral_calls) == 1
     text = ephemeral_calls[0].get("json", {}).get("text") or ephemeral_calls[0].get("text", "")
     assert "completed" in text.lower() or "cancelled" in text.lower()
+
+
+@pytest.mark.asyncio
+async def test_claim_by_non_member_ephemeral_error(
+    slack_ctx: tuple[AsyncClient, FakeSlackClient],
+) -> None:
+    """A directory user who isn't a decide_cases member of the task's
+    project can't claim from a broadcast — Slack is not a way into a
+    project."""
+    client, fake = slack_ctx
+    task_id, _ = await _seed_task_and_user(
+        client, slack_team_id="T_ACME", slack_user_id="U_OUTSIDER", member=False
+    )
+
+    body = _form_body(_claim_payload(task_id=task_id, team_id="T_ACME", slack_user_id="U_OUTSIDER"))
+    r = await client.post("/api/channels/slack/interactions", content=body, headers=_sign(body))
+    assert r.status_code == 200
+
+    methods = [c["method"] for c in fake.calls]
+    assert "views_open" not in methods
+    assert "chat_update" not in methods
+    ephemeral_calls = [c for c in fake.calls if c["method"] in ("api_call", "chat_postEphemeral")]
+    assert len(ephemeral_calls) == 1
+    text = ephemeral_calls[0].get("json", {}).get("text") or ephemeral_calls[0].get("text", "")
+    assert "decide_cases" in text
+
+    override = client._transport.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
+    async for s in override():
+        from awaithumans.server.services.task_service import get_task
+
+        t = await get_task(s, task_id)
+        assert t.assigned_to_user_id is None
+        break

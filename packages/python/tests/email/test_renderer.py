@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from awaithumans.forms import (
     FormDefinition,
     display_text,
@@ -10,6 +12,9 @@ from awaithumans.forms import (
     switch,
 )
 from awaithumans.server.channels.email.renderer import build_notification_email
+
+# Upstream channel decisions, kept behind DECISIONS_DASHBOARD_ONLY=False.
+pytestmark = pytest.mark.usefixtures("legacy_channel_decisions")
 
 
 def _name(field, n):
@@ -218,3 +223,28 @@ def test_tags_include_task_id() -> None:
     form = FormDefinition(fields=[_name(switch(label="OK?"), "ok")])
     msg = _build(form)
     assert msg.tags == {"task_id": "t-abc"}
+
+
+# ─── Dashboard-only decisions (the fork's default) ───────────────────────
+
+
+def test_dashboard_only_email_has_no_answer_buttons_and_no_sign_in_link() -> None:
+    from awaithumans.server.core.config import settings
+
+    settings.DECISIONS_DASHBOARD_ONLY = True  # restored by legacy_channel_decisions
+    msg = build_notification_email(
+        to="r@example.com",
+        task_id="t-1",
+        task_title="Approve refund",
+        task_payload={"amount": 10},
+        redact_payload=False,
+        form=FormDefinition(fields=[_name(switch(label="Approve?"), "approved")]),
+        from_email="noreply@example.com",
+        from_name=None,
+        reply_to=None,
+        public_url="https://ah.example.com",
+        handoff_exp_unix=None,
+    )
+    assert "/api/channels/email/action/" not in msg.html
+    assert "/api/auth/email-handoff" not in msg.html
+    assert "https://ah.example.com/task?id=t-1" in msg.html

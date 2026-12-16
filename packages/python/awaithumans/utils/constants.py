@@ -198,6 +198,17 @@ VERIFIER_OUTPUT_SCHEMA_NAME = "verifier_verdict"
 WEBHOOK_HKDF_SALT = b"awaithumans-webhook-v1"
 WEBHOOK_HKDF_INFO = b"v1"
 
+# Env vars for the dedicated webhook-signing root. Webhook receivers run
+# outside the awaithumans server, so they must NOT hold PAYLOAD_KEY (which
+# also roots session cookies and at-rest encryption). When
+# WEBHOOK_SECRET is unset we fall back to PAYLOAD_KEY for backward
+# compatibility. `_PREVIOUS` is accepted on verify only, so receivers can
+# rotate without dropping in-flight retries (signatures are computed at
+# enqueue time and retried for up to WEBHOOK_RETRY_MAX_AGE_SECONDS).
+WEBHOOK_SECRET_ENV = "AWAITHUMANS_WEBHOOK_SECRET"
+WEBHOOK_SECRET_PREVIOUS_ENV = "AWAITHUMANS_WEBHOOK_SECRET_PREVIOUS"
+PAYLOAD_KEY_ENV = "AWAITHUMANS_PAYLOAD_KEY"
+
 # Header name carrying the body's HMAC signature. Format is
 # `sha256=<hex>` so receivers can future-proof for an algorithm
 # upgrade by inspecting the prefix.
@@ -378,3 +389,101 @@ AWAITVERIFY_UPLOAD_TIMEOUT_SECONDS = 300
 # enough to keep the upload phase under a few seconds on a normal
 # fiber line, low enough that a 5 Mbps uplink doesn't time out.
 AWAITVERIFY_UPLOAD_CONCURRENCY = 8
+
+# ─── Projects & access control ───────────────────────────────────────────
+
+# Every install has one project that pre-project tasks, users and the
+# legacy ADMIN_API_TOKEN default to. Created by the projects migration
+# and lazily by `ensure_default_project` for test DBs built via
+# `metadata.create_all`.
+DEFAULT_PROJECT_SLUG = "default"
+DEFAULT_PROJECT_NAME = "Default"
+PROJECT_SLUG_MAX_LENGTH = 64
+PROJECT_NAME_MAX_LENGTH = 120
+# Lowercase letters, digits and single dashes; must start with a letter.
+PROJECT_SLUG_PATTERN = r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+
+# Project-scoped agent keys. Same shape as service keys: the raw value is
+# shown once, only its SHA-256 is stored, and the display prefix lets
+# operators recognise a key in logs without exposing it.
+AGENT_KEY_PREFIX = "ah_ak_"
+AGENT_KEY_RAW_BYTES = 24
+AGENT_KEY_DISPLAY_PREFIX_LENGTH = 12
+AGENT_KEY_MAX_NAME_LENGTH = 80
+# `last_used_at` is touched at most this often per key — agents long-poll
+# every second, and a write per poll would be pointless churn.
+AGENT_KEY_LAST_USED_TOUCH_SECONDS = 60
+MEMBER_CANDIDATE_SEARCH_LIMIT = 20
+ACCESS_LOG_PAGE_MAX = 200
+
+# ─── Approval chains ─────────────────────────────────────────────────────
+# An approval chain is the analyst's decision (stage 0) followed by up to
+# MAX_APPROVAL_STAGES review stages, each needing 1..MAX_APPROVALS_PER_STAGE
+# distinct approvers.
+MAX_APPROVAL_STAGES = 3
+MAX_APPROVALS_PER_STAGE = 3
+# How many times a later stage may send a case back to the analyst
+# before a further rejection closes it (project setting; this is the
+# default and the upper bound).
+DEFAULT_MAX_SEND_BACKS = 2
+MAX_SEND_BACKS_LIMIT = 5
+MAX_APPROVAL_COMMENT_LENGTH = 4000
+# The most people a chain can involve: the analyst + every review slot.
+MAX_APPROVERS_PER_CASE = 1 + MAX_APPROVAL_STAGES * MAX_APPROVALS_PER_STAGE
+
+# ─── Reminders, escalation, out-of-office ────────────────────────────────
+# Each time a case reaches someone (the analyst, or a review stage), the
+# time left until its deadline is that stage's window. The holder is
+# reminded at REMINDER_AT_PERCENT of the window and the case moves to a
+# backup at ESCALATE_AT_PERCENT. Projects and agents can change both.
+DEFAULT_REMINDER_AT_PERCENT = 50
+DEFAULT_ESCALATE_AT_PERCENT = 75
+ESCALATION_CHECK_INTERVAL_SECONDS = 30
+# Longest out-of-office a person can set in one go.
+MAX_AWAY_DAYS = 365
+
+# ─── Decision records (case events + project webhook subscriptions) ─────
+
+# Audit actions that become case events. The event type sent to
+# subscribers is "case." + action (e.g. "case.approved").
+CASE_EVENT_ACTIONS: frozenset[str] = frozenset(
+    {
+        "created",
+        "claimed",
+        "reassigned",
+        "delegated",
+        "escalated",
+        "escalation_failed",
+        "submitted_for_approval",
+        "approved",
+        "sent_back",
+        "approval_rejected",
+        "approval_reassigned",
+        "completed",
+        "verified",
+        "rejected",
+        "verification_exhausted",
+        "timed_out",
+        "cancelled",
+    }
+)
+CASE_EVENT_TYPE_PREFIX = "case."
+CASE_EVENT_TYPES: frozenset[str] = frozenset(
+    CASE_EVENT_TYPE_PREFIX + action for action in CASE_EVENT_ACTIONS
+)
+# Events turned into records + deliveries per scheduler tick.
+CASE_EVENT_PREPARE_BATCH = 100
+# Per-project subscription cap — a guard against a runaway script.
+MAX_WEBHOOK_SUBSCRIPTIONS_PER_PROJECT = 10
+# Consecutive failed attempts before a subscription counts as failing
+# and its project's managers are alerted (once per failing spell).
+WEBHOOK_FAILURE_ALERT_THRESHOLD = 3
+WEBHOOK_SUBSCRIPTION_SECRET_PREFIX = "whsec_"
+WEBHOOK_SUBSCRIPTION_SECRET_BYTES = 32
+WEBHOOK_URL_MAX_LENGTH = 2000
+WEBHOOK_DESCRIPTION_MAX_LENGTH = 200
+WEBHOOK_EVENT_ID_HEADER = "X-Awaithumans-Event-Id"
+WEBHOOK_SUBSCRIPTION_ID_HEADER = "X-Awaithumans-Subscription-Id"
+# Read API pages.
+RECORDS_PAGE_DEFAULT = 50
+RECORDS_PAGE_MAX = 200

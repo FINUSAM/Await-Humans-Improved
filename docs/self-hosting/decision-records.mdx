@@ -1,0 +1,156 @@
+---
+title: "Decision records"
+description: "Every case event, with the full decision record, sent to each project's own systems: signed per webhook, retried, readable back, and alerted on when it stops arriving."
+---
+
+Each project sends its decision records to the systems that keep them,
+such as a case-management system, an audit store or the agent itself. There's no
+per-system connector. A project registers **webhooks**, and every case
+event goes to each of them, signed, with the full record.
+
+## What's sent
+
+One POST per case event:
+
+| Event | When |
+|---|---|
+| `case.created` | An agent raised the case |
+| `case.claimed`, `case.reassigned`, `case.delegated` | Someone took it, it was moved, or a stand-in got it |
+| `case.submitted_for_approval` | The analyst decided; approvers are next |
+| `case.approved`, `case.sent_back`, `case.approval_rejected` | An approver's verdict |
+| `case.approval_reassigned` | An open approval moved to someone else |
+| `case.escalated`, `case.escalation_failed` | It moved to a backup, or no backup was free |
+| `case.completed`, `case.verified`, `case.rejected`, `case.verification_exhausted` | The decision is final (or the AI check failed it) |
+| `case.timed_out`, `case.cancelled` | It ended without a decision. Nothing is executed. |
+
+```json
+{
+  "id": "4f1c...",                 // event id: drop repeats by this
+  "seq": 1842,                     // always increasing: order by this
+  "type": "case.approved",
+  "occurred_at": "2026-12-17T10:04:11.201Z",
+  "project": {"id": "...", "slug": "fraud", "name": "Fraud Operations"},
+  "case_id": "c47b...",
+  "actor": {"type": "human", "email": "lee@example.com"},
+  "channel": "dashboard",
+  "details": {"stage": 1, "round": 0, "comment": "Pattern matches"},
+  "record_as_of": "2026-12-17T10:04:13.010Z",
+  "record": {
+    "schema_version": 1,
+    "case": {
+      "id": "c47b...", "title": "Block account ACC-4471?", "status": "submitted",
+      "project": {...}, "idempotency_key": "...",
+      "metadata": {"risk_score": "91", "recommendation": "block"},
+      "payload": {...}, "payload_redacted": false,
+      "response": {...}, "response_redacted": false,
+      "assigned_to": {"user_id": "...", "email": "...", "name": "..."},
+      "completed_by": {...}, "completed_via_channel": "dashboard",
+      "created_at": "...", "timeout_at": "...", "completed_at": null, "timed_out_at": null
+    },
+    "action": {"type": "block_account", "account_id": "ACC-4471"},
+    "action_fingerprint": "9e1f...",
+    "approval": {"chain": [...], "stage": 1, "round": 0},
+    "approvals": [
+      {"round": 0, "stage": 1, "stage_label": "Lead sign-off",
+       "reviewer": {"email": "lee@example.com", "name": "Lee Lead"},
+       "verdict": "approved", "comment": "Pattern matches",
+       "proposed_response": {...}, "decision_fingerprint": "5b2a...",
+       "assigned_at": "...", "decided_at": "..."}
+    ],
+    "history": [{"action": "created", "at": "...", "actor_type": "agent", ...}, ...]
+  }
+}
+```
+
+The `type`, `actor`, `details` and `occurred_at` fields are exact for the
+moment of the action. The `record` is built when the event is prepared,
+normally within one scheduler tick (5 seconds), and `record_as_of` says
+when. The record on the final event (`case.completed`, `case.timed_out` and
+so on) is the final record. `redact_payload` drops the payload, and a
+response cleared after delivery stays cleared.
+
+The per-case `callback_url` webhook ([Webhooks](/webhooks)) still works as
+before. Its body now also carries `record`.
+
+## Adding a webhook
+
+In **Project → Webhooks** (needs `configure_project`), add a URL, an
+optional description, and either all events or a chosen set. The page shows
+the **signing secret** once. Each webhook has its own secret, so a receiver
+for one project can't forge events for another project's receiver.
+
+API: `GET`/`POST /api/projects/{ref}/webhooks`,
+`DELETE /api/projects/{ref}/webhooks/{id}`,
+`POST /api/projects/{ref}/webhooks/{id}/retry-failed`, and
+`GET /api/case-event-types`. A project can have up to 10 webhooks.
+
+## Receiving
+
+Headers: `X-Awaithumans-Signature: sha256=<hex>` (HMAC-SHA256 of the raw
+body with the webhook's secret), `X-Awaithumans-Event-Id`,
+`X-Awaithumans-Subscription-Id`, `X-Awaithumans-Task-Id`.
+
+```python
+from awaithumans import verify_event_signature
+
+@app.post("/awaithumans")
+async def receive(request: Request):
+    body = await request.body()
+    if not verify_event_signature(
+        secret=SECRET, body=body, signature=request.headers.get("X-Awaithumans-Signature")
+    ):
+        return Response(status_code=401)
+    event = json.loads(body)
+    if already_stored(event["id"]):  # deliveries are at-least-once
+        return Response(status_code=200)
+    store(event)
+    return Response(status_code=200)
+```
+
+```typescript
+import { verifyEventSignature } from "awaithumans";
+
+const body = await request.text();
+const ok = await verifyEventSignature({
+	secret: SECRET,
+	body,
+	signature: request.headers.get("X-Awaithumans-Signature"),
+});
+```
+
+Return any 2xx once the event is stored. Anything else is retried with
+backoff for up to 3 days. Store first, act second. Before executing an
+approved action, check its `decision_fingerprint` as described in
+[approval chains](/self-hosting/approval-chains).
+
+## Catching up and reconciling
+
+The same event bodies can be read back. Callers allowed: the admin token, this
+project's agent keys, platform auditors, and members with both
+`view_cases` and `view_audit`.
+
+- `GET /api/projects/{ref}/events?after={seq}&limit=200` lists events oldest
+  first. Pass the last `seq` you stored as `after`. Filters: `since`,
+  `until`, `type` (repeatable) and `case_id`. Events from concurrent
+  transactions can become visible slightly out of `seq` order, so on each
+  poll re-read a few minutes back and drop events whose `id` you already have.
+- `GET /api/projects/{ref}/records?since=...&until=...` returns the current
+  record of every case that finished in the window, for daily reconciliation.
+
+## When deliveries stop arriving
+
+After 3 failed attempts in a row, the project's members with
+`configure_project` get a Slack DM and an email naming the endpoint
+(without its query string) and the last error. They're alerted once per
+failing spell, and the first successful delivery ends the spell. Each
+delivery that gives up after the retry window also triggers an alert. The Webhooks tab
+shows each webhook's health and how many deliveries gave up. Once the
+endpoint works again, **Retry failed** queues those deliveries again.
+
+## Limits
+
+- Removing a webhook stops its queued deliveries; past ones stay listed.
+- Hard-deleting a case removes its queued deliveries. Its events stay
+  readable from `/events`.
+- The webhook URL must be `http(s)`. The server will call whatever it
+  points at, so only people trusted with `configure_project` should hold it.

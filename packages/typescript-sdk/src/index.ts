@@ -4,7 +4,9 @@ export type { EmbedTokenOptions, EmbedTokenResult } from "./types/embed.js";
 
 // ─── SDK types (used by developers in their agent code) ─────────────
 export type {
+	ApprovalStage,
 	AwaitHumanOptions,
+	EscalationPolicy,
 	AssignTo,
 	HumanIdentity,
 	TaskStatus,
@@ -50,6 +52,9 @@ export {
 } from "./errors.js";
 
 export { awaitAgent, awaitAny } from "./reserved.js";
+
+// ─── Decision-record webhooks (project subscriptions) ──────────────
+export { signEvent, verifyEventSignature } from "./event-signing.js";
 
 // ─── Discovery helpers (read the dev-server config) ────────────────
 export type { DiscoveryConfig } from "./discovery.js";

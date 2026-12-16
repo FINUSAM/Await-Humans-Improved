@@ -24,7 +24,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaithumans.server.channels.email.magic_links import (
@@ -40,6 +40,7 @@ from awaithumans.server.channels.email.transport import (
     resolve_transport,
 )
 from awaithumans.server.core.admin_auth import require_admin
+from awaithumans.server.core.config import settings
 from awaithumans.server.db.connection import get_session
 from awaithumans.server.schemas.email import IdentityCreateRequest, IdentityResponse
 from awaithumans.server.services.email_identity_service import (
@@ -51,6 +52,7 @@ from awaithumans.server.services.email_identity_service import (
 from awaithumans.server.services.email_token_service import try_consume_token
 from awaithumans.server.services.exceptions import (
     TaskAlreadyTerminalError,
+    TaskNotAssignedToCallerError,
     TaskNotFoundError,
 )
 from awaithumans.server.services.task_service import complete_task, get_task
@@ -154,6 +156,14 @@ async def delete_email_identity(
 # ─── Magic-link action (public, token-signed) ───────────────────────────
 
 
+def _to_dashboard(task_id: str) -> RedirectResponse:
+    """Decisions are dashboard-only: an old magic link just opens the
+    case, behind the normal sign-in. The token isn't consumed."""
+    return RedirectResponse(
+        url=f"{settings.PUBLIC_URL.rstrip('/')}/task?id={task_id}", status_code=303
+    )
+
+
 def _confirm_page(claim: Any, post_url: str, task_title: str) -> HTMLResponse:
     # Humanize the value for the button label.
     v = claim.value
@@ -182,7 +192,7 @@ def _confirm_page(claim: Any, post_url: str, task_title: str) -> HTMLResponse:
 async def action_confirm(
     token: str = Path(...),
     session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
+) -> Response:
     """Render the 'Are you sure?' page for a magic-link click.
 
     GET is safe to prefetch — nothing changes state here. A POST from
@@ -201,6 +211,8 @@ async def action_confirm(
                 )
             ),
         )
+    if settings.DECISIONS_DASHBOARD_ONLY:
+        return _to_dashboard(claim.task_id)
 
     try:
         task = await get_task(session, claim.task_id)
@@ -234,7 +246,7 @@ async def action_confirm(
 async def action_submit(
     token: str = Path(...),
     session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
+) -> Response:
     """Actually complete the task from a magic-link confirmation."""
     try:
         claim = verify_action_token(token)
@@ -244,6 +256,9 @@ async def action_submit(
             status_code=400,
             content=completed_page_html(message="This link is invalid or has expired."),
         )
+    if settings.DECISIONS_DASHBOARD_ONLY:
+        # Links in emails sent before the policy was switched on.
+        return _to_dashboard(claim.task_id)
 
     # Single-use enforcement. Without this, a forwarded email or
     # leaked URL is replayable for the entire TTL window. The PK
@@ -279,9 +294,19 @@ async def action_submit(
             completed_by_email=completer_email,
             completed_by_user_id=completer_user_id,
             completed_via_channel="email",
+            # Only the assignee decides; a recipient who isn't a
+            # directory user can't be the assignee.
+            assignee_user_id=completer_user_id or "",
         )
     except TaskAlreadyTerminalError:
         return HTMLResponse(content=completed_page_html(message="This task was already completed."))
+    except TaskNotAssignedToCallerError:
+        return HTMLResponse(
+            status_code=403,
+            content=completed_page_html(
+                message="This case isn't assigned to you, so your answer wasn't recorded."
+            ),
+        )
 
     return HTMLResponse(
         content=completed_page_html(message="Response recorded. Thanks for reviewing.")

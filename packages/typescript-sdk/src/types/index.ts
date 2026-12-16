@@ -9,6 +9,8 @@
  * line up: each Python module here has a same-name TS counterpart.
  */
 
+export type { ApprovalStage, EscalationPolicy } from "./approval.js";
+
 export type {
 	AwaitHumanOptions,
 	TaskRecord,

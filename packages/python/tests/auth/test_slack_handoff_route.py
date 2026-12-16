@@ -3,6 +3,8 @@
 Slack-only users (no email/password in the directory) need a way to
 clear the dashboard's login wall when they click "Open in Dashboard"
 from a Slack DM. The endpoint accepts a signed URL and exchanges it
+
+
 for a session cookie + a 303 to the task page.
 
 These tests run the real app with a real DB and the real signing path
@@ -23,6 +25,9 @@ from awaithumans.server.app import create_app
 from awaithumans.server.core.slack_handoff import sign_handoff
 from awaithumans.server.db.models import User
 from awaithumans.utils.constants import DASHBOARD_SESSION_COOKIE_NAME
+
+# Upstream channel decisions, kept behind DECISIONS_DASHBOARD_ONLY=False.
+pytestmark = pytest.mark.usefixtures("legacy_channel_decisions")
 
 
 @pytest.fixture
@@ -150,3 +155,26 @@ def test_missing_signature_rejected(client: TestClient, operator_user: User) -> 
         },  # no `s`
     )
     assert resp.status_code == 422
+
+
+# ─── Dashboard-only decisions (the fork's default) ───────────────────
+
+
+def test_dashboard_only_link_opens_case_without_signing_in(
+    client: TestClient, operator_user: User
+) -> None:
+    """A valid but forwarded link must not sign anyone in: it only opens
+    the case, behind the normal sign-in."""
+    from awaithumans.server.core.config import settings
+
+    settings.DECISIONS_DASHBOARD_ONLY = True  # restored by legacy_channel_decisions
+    task_id = "task_" + "d" * 28
+    exp = _far_future()
+    sig = sign_handoff(user_id=operator_user.id, task_id=task_id, exp_unix=exp)
+    resp = client.get(
+        "/api/auth/slack-handoff",
+        params={"u": operator_user.id, "t": task_id, "e": exp, "s": sig},
+    )
+    assert resp.status_code == 303
+    assert resp.headers["location"] == f"/task?id={task_id}"
+    assert DASHBOARD_SESSION_COOKIE_NAME not in resp.cookies

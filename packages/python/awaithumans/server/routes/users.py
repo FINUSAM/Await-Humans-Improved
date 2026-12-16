@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaithumans.server.core.admin_auth import require_admin
+from awaithumans.server.core.caller import resolve_caller
 from awaithumans.server.db.connection import get_session
 from awaithumans.server.db.models import User
 from awaithumans.server.schemas.users import (
@@ -50,6 +51,7 @@ def _to_public(row: User) -> UserResponse:
         access_level=row.access_level,
         pool=row.pool,
         is_operator=row.is_operator,
+        is_platform_auditor=row.is_platform_auditor,
         has_password=bool(row.password_hash),
         active=row.active,
         last_assigned_at=row.last_assigned_at,
@@ -78,6 +80,7 @@ async def create_user_route(
         access_level=body.access_level,
         pool=body.pool,
         is_operator=body.is_operator,
+        is_platform_auditor=body.is_platform_auditor,
         password=body.password,
         active=body.active,
     )
@@ -123,11 +126,13 @@ async def get_user_route(
 async def update_user_route(
     user_id: str,
     body: UserUpdateRequest,
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> UserResponse:
     # Only send non-null fields to the service — nulls mean "leave alone."
     changes = {k: v for k, v in body.model_dump().items() if v is not None}
-    row = await update_user(session, user_id, **changes)
+    caller = await resolve_caller(request, session)
+    row = await update_user(session, user_id, actor=caller.actor, **changes)
     return _to_public(row)
 
 

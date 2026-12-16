@@ -11,15 +11,18 @@ from awaithumans.server.schemas.slack import SlackInstallationResponse
 from awaithumans.server.schemas.stats import TaskStats, TaskStatsByDay
 from awaithumans.server.schemas.status import SystemStatus
 from awaithumans.server.schemas.task import (
+    AssigneeCandidate,
     CompleteTaskRequest,
     CreateTaskRequest,
     PollResponse,
+    ReassignTaskRequest,
     TaskResponse,
 )
 from awaithumans.server.schemas.version import VersionResponse
 from awaithumans.server.schemas.webhook import WebhookDeliveryResponse
 
 __all__ = [
+    "AssigneeCandidate",
     "AuditEntryResponse",
     "CompleteTaskRequest",
     "CreateTaskRequest",
@@ -27,6 +30,7 @@ __all__ = [
     "IdentityCreateRequest",
     "IdentityResponse",
     "PollResponse",
+    "ReassignTaskRequest",
     "SlackInstallationResponse",
     "SystemStatus",
     "TaskResponse",

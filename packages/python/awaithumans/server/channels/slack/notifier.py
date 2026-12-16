@@ -35,6 +35,7 @@ from awaithumans.server.channels.slack.message_log import (
     record_posted_message,
 )
 from awaithumans.server.channels.slack.resolution import resolve_slack_target
+from awaithumans.server.core.config import settings
 from awaithumans.server.db.connection import get_async_session_factory
 from awaithumans.server.services.notification_audit import (
     record_notification_failure,
@@ -113,6 +114,7 @@ async def notify_task(
                 broadcast=broadcast,
                 claim_button_action_id=SLACK_ACTION_CLAIM_TASK,
                 task_metadata=task.task_metadata,
+                allow_slack_form=not settings.DECISIONS_DASHBOARD_ONLY,
             )
 
             client = await _resolve_client(session, route)

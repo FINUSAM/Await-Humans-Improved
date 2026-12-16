@@ -83,6 +83,11 @@
             "pages": [
               "self-hosting/docker-compose",
               "self-hosting/configuration",
+              "self-hosting/projects-and-access",
+              "self-hosting/decisions",
+              "self-hosting/approval-chains",
+              "self-hosting/escalation",
+              "self-hosting/decision-records",
               "self-hosting/security"
             ]
           },

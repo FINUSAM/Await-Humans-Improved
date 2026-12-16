@@ -58,10 +58,14 @@ export function UserForm({
 	const [email, setEmail] = useState(editing?.email ?? "");
 	const [slackTeamId, setSlackTeamId] = useState(editing?.slack_team_id ?? "");
 	const [slackUserId, setSlackUserId] = useState(editing?.slack_user_id ?? "");
-	const [role, setRole] = useState(editing?.role ?? "");
-	const [accessLevel, setAccessLevel] = useState(editing?.access_level ?? "");
-	const [pool, setPool] = useState(editing?.pool ?? "");
+	// Legacy user-level routing labels: no longer used for routing (labels
+	// now live on each project membership). Not editable here; existing
+	// values are sent back unchanged so an edit doesn't wipe them.
+	const role = editing?.role ?? "";
+	const accessLevel = editing?.access_level ?? "";
+	const pool = editing?.pool ?? "";
 	const [isOperator, setIsOperator] = useState(editing?.is_operator ?? false);
+	const [isAuditor, setIsAuditor] = useState(editing?.is_platform_auditor ?? false);
 	// New users default to active=true; existing users carry their current
 	// state. Toggling this off is the canonical way to revoke login + stop
 	// the router from picking the user without deleting their history.
@@ -164,6 +168,7 @@ export function UserForm({
 				access_level: accessLevel || null,
 				pool: pool || null,
 				is_operator: isOperator,
+				is_platform_auditor: isAuditor,
 				active,
 				// Only send password if it's non-empty. Blank + edit
 				// means "don't touch the password."
@@ -172,8 +177,8 @@ export function UserForm({
 
 			if (editing) {
 				// PATCH — server treats null as "leave alone" for most
-				// fields. `is_operator` is always sent because it's a
-				// boolean, not an absence.
+				// fields. The platform-role flags are always sent because
+				// they're booleans, not absences.
 				await updateUser(editing.id, body);
 			} else {
 				await createUser(body);
@@ -318,35 +323,6 @@ export function UserForm({
 					)}
 				</Field>
 
-				<Field
-					label="Role"
-					hint="Free-form routing label. E.g. kyc-reviewer, support-tier-1."
-				>
-					<input
-						value={role}
-						onChange={(e) => setRole(e.target.value)}
-						className={inputClass}
-						placeholder="kyc-reviewer"
-					/>
-				</Field>
-
-				<Field label="Access level">
-					<input
-						value={accessLevel}
-						onChange={(e) => setAccessLevel(e.target.value)}
-						className={inputClass}
-						placeholder="senior"
-					/>
-				</Field>
-
-				<Field label="Pool">
-					<input
-						value={pool}
-						onChange={(e) => setPool(e.target.value)}
-						className={inputClass}
-						placeholder="ops"
-					/>
-				</Field>
 
 				<Field
 					label={editing ? "New password (leave blank to keep)" : "Password"}
@@ -395,7 +371,25 @@ export function UserForm({
 							className="h-3.5 w-3.5 rounded border-white/20 bg-white/5"
 						/>
 						<span>
-							Operator — can manage users and see all tasks in the dashboard.
+							Platform admin — creates projects and manages users. Sees no
+							cases unless added to a project.
+						</span>
+					</label>
+
+					<label
+						htmlFor="is_platform_auditor"
+						className="flex items-center gap-2 text-xs text-white/70 cursor-pointer"
+					>
+						<input
+							type="checkbox"
+							id="is_platform_auditor"
+							checked={isAuditor}
+							onChange={(e) => setIsAuditor(e.target.checked)}
+							className="h-3.5 w-3.5 rounded border-white/20 bg-white/5"
+						/>
+						<span>
+							Platform auditor — read-only access to every project's cases,
+							members and logs (compliance / internal audit).
 						</span>
 					</label>
 				</div>

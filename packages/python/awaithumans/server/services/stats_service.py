@@ -21,16 +21,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaithumans.server.db.models import Task
 from awaithumans.server.schemas.stats import TaskStats, TaskStatsByDay
+from awaithumans.server.services.task_scope import TaskScope, apply_scope
 from awaithumans.types import TaskStatus
 from awaithumans.utils.constants import TERMINAL_STATUSES_SET
 
 
-async def get_task_stats(session: AsyncSession, *, window_days: int = 30) -> TaskStats:
+async def get_task_stats(
+    session: AsyncSession, *, window_days: int = 30, scope: TaskScope | None = None
+) -> TaskStats:
     now = datetime.now(timezone.utc)
     window_start = now - timedelta(days=window_days)
 
-    totals = await _totals(session)
-    window_rows = await _window_rows(session, window_start)
+    totals = await _totals(session, scope)
+    window_rows = await _window_rows(session, window_start, scope)
 
     by_day = _bucket_by_day(window_rows, now=now, window_days=window_days)
     by_channel = _bucket_by_channel(window_rows)
@@ -56,9 +59,9 @@ async def get_task_stats(session: AsyncSession, *, window_days: int = 30) -> Tas
 # ─── Queries ─────────────────────────────────────────────────────────────
 
 
-async def _totals(session: AsyncSession) -> dict[str, int]:
+async def _totals(session: AsyncSession, scope: TaskScope | None) -> dict[str, int]:
     """All-time counts grouped by status."""
-    result = await session.execute(select(Task.status))
+    result = await session.execute(apply_scope(select(Task.status), scope))
     counter: Counter[str] = Counter()
     for (status,) in result.all():
         # SQLAlchemy returns the enum member; .value normalises to str.
@@ -67,21 +70,20 @@ async def _totals(session: AsyncSession) -> dict[str, int]:
 
 
 async def _window_rows(
-    session: AsyncSession, window_start: datetime
+    session: AsyncSession, window_start: datetime, scope: TaskScope | None
 ) -> list[tuple[Any, datetime, datetime | None, str | None]]:
     """Rows inside the lookback window.
 
     Returns a list of (status, created_at, completed_at, completed_via_channel).
     Kept small (four columns) so serialising doesn't balloon the payload.
     """
-    result = await session.execute(
-        select(
-            Task.status,
-            Task.created_at,
-            Task.completed_at,
-            Task.completed_via_channel,
-        ).where(Task.created_at >= window_start)
-    )
+    query = select(
+        Task.status,
+        Task.created_at,
+        Task.completed_at,
+        Task.completed_via_channel,
+    ).where(Task.created_at >= window_start)
+    result = await session.execute(apply_scope(query, scope))
     return list(result.all())
 
 

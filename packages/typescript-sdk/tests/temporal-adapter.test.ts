@@ -208,6 +208,93 @@ describe("dispatchSignal", () => {
 
 // ─── awaithumansCreateTask (the activity) ───────────────────────────
 
+// ─── Dedicated webhook secret + rotation ─────────────────────────────
+
+// Shared with packages/python/tests/utils/test_webhook_secret.py —
+// both sides must produce this exact signature.
+const VECTOR_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const VECTOR_SIGNATURE =
+	"sha256=5cfd277782f7fbdd113c263b86f3c30ac23cddd84a293e215357e8af21149526";
+const OLD_SECRET = TEST_PAYLOAD_KEY;
+
+describe("webhookSecret", () => {
+	const payload = {
+		task_id: "t-1",
+		idempotency_key: "temporal:rot",
+		status: "completed",
+	};
+	const body = new TextEncoder().encode(JSON.stringify(payload));
+
+	it("matches the Python test vector", async () => {
+		const sig = await signBody(
+			new TextEncoder().encode('{"task_id":"t_1","status":"completed"}'),
+			VECTOR_SECRET,
+		);
+		expect(sig).toBe(VECTOR_SIGNATURE);
+	});
+
+	it("verifies with webhookSecret", async () => {
+		const client = fakeTemporalClient();
+		await dispatchSignal({
+			temporalClient: client,
+			workflowId: "wf",
+			body,
+			signatureHeader: await signBody(body, VECTOR_SECRET),
+			webhookSecret: VECTOR_SECRET,
+		});
+		expect(client.calls.get("wf")).toHaveLength(1);
+	});
+
+	it("accepts the previous secret during rotation", async () => {
+		const client = fakeTemporalClient();
+		await dispatchSignal({
+			temporalClient: client,
+			workflowId: "wf",
+			body,
+			signatureHeader: await signBody(body, OLD_SECRET),
+			webhookSecret: VECTOR_SECRET,
+			previousWebhookSecret: OLD_SECRET,
+		});
+		expect(client.calls.get("wf")).toHaveLength(1);
+	});
+
+	it("rejects the old secret once previousWebhookSecret is removed", async () => {
+		await expect(
+			dispatchSignal({
+				temporalClient: fakeTemporalClient(),
+				workflowId: "wf",
+				body,
+				signatureHeader: await signBody(body, OLD_SECRET),
+				webhookSecret: VECTOR_SECRET,
+			}),
+		).rejects.toThrow(/Invalid awaithumans webhook signature/);
+	});
+
+	it("prefers webhookSecret over the deprecated payloadKey", async () => {
+		await expect(
+			dispatchSignal({
+				temporalClient: fakeTemporalClient(),
+				workflowId: "wf",
+				body,
+				signatureHeader: await signBody(body, OLD_SECRET),
+				webhookSecret: VECTOR_SECRET,
+				payloadKey: OLD_SECRET,
+			}),
+		).rejects.toThrow(/Invalid awaithumans webhook signature/);
+	});
+
+	it("throws a clear error when no secret is configured", async () => {
+		await expect(
+			dispatchSignal({
+				temporalClient: fakeTemporalClient(),
+				workflowId: "wf",
+				body,
+				signatureHeader: "sha256=00",
+			}),
+		).rejects.toThrow(/webhookSecret/);
+	});
+});
+
 describe("awaithumansCreateTask", () => {
 	const realFetch = globalThis.fetch;
 

@@ -22,6 +22,7 @@ export interface User {
 	pool: string | null;
 
 	is_operator: boolean;
+	is_platform_auditor: boolean;
 	has_password: boolean;
 
 	active: boolean;
@@ -40,6 +41,7 @@ export interface CreateUserRequest {
 	access_level?: string | null;
 	pool?: string | null;
 	is_operator?: boolean;
+	is_platform_auditor?: boolean;
 	password?: string | null;
 	active?: boolean;
 }

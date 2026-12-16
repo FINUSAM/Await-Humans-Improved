@@ -6,6 +6,7 @@
  * up: `AwaitHumanOptions` reads the same in either tongue.
  */
 
+import type { ApprovalStage, EscalationPolicy } from "./approval.js";
 import type { ZodType } from "zod";
 import type { JsonSchema7Type } from "zod-to-json-schema";
 
@@ -55,6 +56,22 @@ export interface AwaitHumanOptions<TPayload, TResponse> {
 
 	/** If true, audit log hides the payload body. */
 	redactPayload?: boolean;
+
+	/**
+	 * Review stages after the assignee's decision, e.g.
+	 * `[{ name: "Lead", required: 1, role: "lead" }]`. The call resolves
+	 * only once every stage has approved.
+	 */
+	approvals?: ApprovalStage[];
+
+	/**
+	 * The exact action you will execute if approved. Stored unchanged;
+	 * every approval records a fingerprint of it.
+	 */
+	action?: Record<string, unknown>;
+
+	/** Override the project's reminder / escalation points for this case. */
+	escalation?: EscalationPolicy;
 
 	/** Server URL override. Defaults to AWAITHUMANS_URL env var or http://localhost:3001. */
 	serverUrl?: string;

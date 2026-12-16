@@ -16,6 +16,7 @@ from awaithumans.server.app import create_app
 from awaithumans.server.channels.email.magic_links import sign_action_token
 from awaithumans.server.core import encryption
 from awaithumans.server.core.config import settings
+from awaithumans.server.core.permissions import Preset
 from awaithumans.server.db.connection import get_session
 from awaithumans.server.db.models import (  # noqa: F401 — register models
     AuditEntry,
@@ -25,6 +26,12 @@ from awaithumans.server.db.models import (  # noqa: F401 — register models
     TaskStatus,
 )
 from awaithumans.server.services.task_service import create_task
+from awaithumans.server.services.user_service import create_user
+from tests.support.projects import grant_async
+
+# Upstream channel decisions, kept behind DECISIONS_DASHBOARD_ONLY=False.
+pytestmark = pytest.mark.usefixtures("legacy_channel_decisions")
+
 
 ADMIN_TOKEN = "test-admin-token-super-secret"
 
@@ -210,13 +217,14 @@ async def test_action_post_completes_task(client: AsyncClient) -> None:
             idempotency_key="k2",
         )
         task_id = task.id
+        reviewer_id = await _assign_to_reviewer(session, task_id)
         break
 
     token = sign_action_token(
         task_id=task_id,
         field_name="approve",
         value=True,
-        recipient="reviewer@acme.com",
+        recipient=REVIEWER,
     )
     resp = await client.post(f"/api/channels/email/action/{token}")
     assert resp.status_code == 200
@@ -232,22 +240,18 @@ async def test_action_post_completes_task(client: AsyncClient) -> None:
         assert updated.status == TaskStatus.COMPLETED
         assert updated.response == {"approve": True}
         assert updated.completed_via_channel == "email"
-        assert updated.completed_by_email == "reviewer@acme.com"
-        # No directory user with that email → user_id stays null;
-        # email-only attribution still wins over the previous
-        # null-everything behavior.
-        assert updated.completed_by_user_id is None
+        assert updated.completed_by_email == REVIEWER
+        assert updated.completed_by_user_id == reviewer_id
         break
 
 
 @pytest.mark.asyncio
-async def test_action_post_pre_feature_token_leaves_completed_by_null(
+async def test_action_post_pre_feature_token_is_refused(
     client: AsyncClient,
 ) -> None:
-    """A token signed without the new `recipient` field (i.e., before
-    this fix shipped) must still verify and complete the task — just
-    without the email attribution. Pre-feature in-flight tokens at
-    deploy time would otherwise 500."""
+    """A token signed without the `recipient` field still verifies
+    (no 500), but carries no identity, so it can't be the assignee and
+    the decision is refused."""
     async for session in _direct_session(client):
         task, _ = await create_task(
             session,
@@ -259,21 +263,44 @@ async def test_action_post_pre_feature_token_leaves_completed_by_null(
             idempotency_key="k-no-recipient",
         )
         task_id = task.id
+        await _assign_to_reviewer(session, task_id)
         break
 
     # `recipient=None` (default) → token's signed body omits `r`.
     token = sign_action_token(task_id=task_id, field_name="approve", value=True)
     resp = await client.post(f"/api/channels/email/action/{token}")
-    assert resp.status_code == 200
+    assert resp.status_code == 403
+    assert "assigned to you" in resp.text
 
     async for session in _direct_session(client):
         from awaithumans.server.services.task_service import get_task
 
         updated = await get_task(session, task_id)
-        assert updated.status == TaskStatus.COMPLETED
-        assert updated.completed_by_email is None
-        assert updated.completed_by_user_id is None
+        assert updated.status != TaskStatus.COMPLETED
         break
+
+
+@pytest.mark.asyncio
+async def test_action_post_from_non_assignee_is_refused(client: AsyncClient) -> None:
+    """A forwarded email: the token names someone other than the assignee."""
+    async for session in _direct_session(client):
+        task, _ = await create_task(
+            session,
+            task="Approve wire",
+            payload={},
+            payload_schema={},
+            response_schema={},
+            timeout_seconds=3600,
+            idempotency_key="k-forwarded",
+        )
+        task_id = task.id
+        await _assign_to_reviewer(session, task_id)
+        break
+    token = sign_action_token(
+        task_id=task_id, field_name="approve", value=True, recipient="someone@else.com"
+    )
+    resp = await client.post(f"/api/channels/email/action/{token}")
+    assert resp.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -299,9 +326,10 @@ async def test_action_post_replay_rejected_with_410(
             idempotency_key="k3",
         )
         task_id = task.id
+        await _assign_to_reviewer(session, task_id)
         break
 
-    token = sign_action_token(task_id=task_id, field_name="approve", value=True)
+    token = sign_action_token(task_id=task_id, field_name="approve", value=True, recipient=REVIEWER)
     first = await client.post(f"/api/channels/email/action/{token}")
     assert first.status_code == 200
 
@@ -331,10 +359,15 @@ async def test_action_post_two_distinct_tokens_for_same_task_independent(
             idempotency_key="k4",
         )
         task_id = task.id
+        await _assign_to_reviewer(session, task_id)
         break
 
-    token_a = sign_action_token(task_id=task_id, field_name="approve", value=True)
-    token_b = sign_action_token(task_id=task_id, field_name="approve", value=True)
+    token_a = sign_action_token(
+        task_id=task_id, field_name="approve", value=True, recipient=REVIEWER
+    )
+    token_b = sign_action_token(
+        task_id=task_id, field_name="approve", value=True, recipient=REVIEWER
+    )
     assert token_a != token_b  # different jti each time
 
     # First token consumed successfully.
@@ -350,8 +383,59 @@ async def test_action_post_two_distinct_tokens_for_same_task_independent(
     assert "already" in resp_b.text.lower()
 
 
+REVIEWER = "reviewer@acme.com"
+
+
+async def _assign_to_reviewer(session: AsyncSession, task_id: str) -> str:
+    """Only the assignee can decide, on every channel: make REVIEWER a
+    default-project reviewer and assign them the task. Uses the session
+    that created the task (the in-memory DB shares one connection)."""
+    user = await create_user(session, email=REVIEWER)
+    await grant_async(session, user.id, Preset.REVIEWER)
+    task = await session.get(Task, task_id)
+    assert task is not None
+    task.assigned_to_user_id = user.id
+    task.assigned_to_email = REVIEWER
+    await session.commit()
+    return user.id
+
+
 async def _direct_session(client: AsyncClient) -> AsyncGenerator[AsyncSession, None]:
     """Reach into the app's dependency override to get a session for direct DB use."""
     override = client._transport.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
     async for s in override():
         yield s
+
+
+# ─── Dashboard-only decisions (the fork's default) ───────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get", "post"])
+async def test_dashboard_only_magic_link_opens_the_case_instead(
+    client: AsyncClient, method: str
+) -> None:
+    settings.DECISIONS_DASHBOARD_ONLY = True  # restored by legacy_channel_decisions
+    async for session in _direct_session(client):
+        task, _ = await create_task(
+            session,
+            task="Approve wire",
+            payload={},
+            payload_schema={},
+            response_schema={},
+            timeout_seconds=3600,
+            idempotency_key=f"k-dash-{method}",
+        )
+        task_id = task.id
+        await _assign_to_reviewer(session, task_id)
+        break
+    token = sign_action_token(task_id=task_id, field_name="approve", value=True, recipient=REVIEWER)
+    resp = await getattr(client, method)(f"/api/channels/email/action/{token}")
+    assert resp.status_code == 303
+    assert resp.headers["location"].endswith(f"/task?id={task_id}")
+
+    async for session in _direct_session(client):
+        from awaithumans.server.services.task_service import get_task
+
+        assert (await get_task(session, task_id)).status != TaskStatus.COMPLETED
+        break

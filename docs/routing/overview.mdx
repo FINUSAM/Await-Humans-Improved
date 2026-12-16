@@ -21,21 +21,19 @@ assign_to={"pool": "ops"}
 assign_to={"role": "kyc-reviewer", "access_level": "senior"}
 ```
 
-All four resolve to a directory user (or stay unassigned if no match — see below).
+All four resolve to a person (or stay unassigned if no match — see below).
 
-## The user directory
+## Who is eligible
 
-Users live in the `users` table, manageable from the dashboard's Settings → Users page. Each user has:
+Routing never leaves the case's [project](/self-hosting/projects-and-access). A person is eligible when they are **active** and a **member of the case's project holding `decide_cases`**. Everyone else is invisible to the router — including platform admins who aren't members.
 
-- `email` (or null for Slack-only users)
-- `slack_team_id` + `slack_user_id` (optional)
+Routing labels live on the project membership (dashboard → Projects → Members), so the same person can carry different labels in different projects:
+
 - `role` — free-form string, e.g. `kyc-reviewer`, `support-tier-1`
 - `access_level` — free-form string, e.g. `junior`, `senior`
 - `pool` — free-form string, e.g. `ops`, `compliance`
-- `is_operator` — bool, dashboard admin
-- `active` — bool, default true
 
-The fields are deliberately free-form. We don't enforce a schema; you pick the names that match your org.
+The fields are deliberately free-form. We don't enforce a schema; you pick the names that match your org. (The `role` / `access_level` / `pool` fields on the user record itself are legacy and no longer used for routing.)
 
 ## Fairness model
 
@@ -50,9 +48,10 @@ Operators who need a different fairness model (round-robin, weighted, on-call sc
 | `assign_to` | Resolution |
 |---|---|
 | `None` (default) | Unassigned. Dashboard shows it under "Unclaimed"; channels broadcast (Slack channel `#approvals`, email default identity). |
-| `"email@..."` | Look up by email. Found? Stamp them. Not found? Stamp `assigned_to_email=...` (notifications still work; user gets created on first action). |
-| `["a@...", "b@..."]` | Same as email; the first email's user gets stamped if found. List form is mostly used by channels that broadcast (Slack `#channel`). |
-| `{"pool": "X"}` | Find users in pool X, pick least-recently-assigned. |
+| `"email@..."` | That person, if eligible. Otherwise the create fails with `ASSIGNEE_NOT_FOUND` (422). |
+| `["a@...", "b@..."]` | Least-recently-assigned eligible person among the listed addresses. `ASSIGNEE_NOT_FOUND` (422) if none of them is eligible. |
+| `UserAssignment(user_id="...")` / `{"userId": "..."}` | That exact person, if eligible. Otherwise `ASSIGNEE_NOT_FOUND` (422). |
+| `{"pool": "X"}` | Eligible members with pool X, pick least-recently-assigned. |
 | `{"role": "X"}` | Same with role. |
 | `{"role": "X", "access_level": "Y"}` | Filter by both. |
 | `{"pool": "X", "role": "Y", ...}` | All conditions ANDed. |
@@ -87,6 +86,7 @@ The router lives in `server/services/task_router.py`. The function:
 async def resolve_assign_to(
     session: AsyncSession,
     assign_to: dict | None,
+    project_id: str,
 ) -> RoutingResult:
     """Returns (user_id, email) or (None, None) if no match."""
 ```

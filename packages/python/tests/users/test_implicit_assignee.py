@@ -8,9 +8,11 @@ submission ("not assigned to you").
 
 Three things the tests pin:
 
-  - Single Slack DM target → assignee derived (handle, email, U_ID).
-  - Channel sigils, multi-target notify lists, and unknown directory
-    users all stay unassigned (correct fallback to claim flow).
+  - Single Slack DM target → assignee derived (handle, email, U_ID),
+    but only for eligible members of the task's project (active,
+    member, decide_cases).
+  - Channel sigils, multi-target notify lists, unknown directory
+    users and non-members all stay unassigned (fallback to claim flow).
   - When `assign_to=` IS provided, derivation never overrides — the
     explicit assignment wins.
 """
@@ -27,6 +29,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlmodel import SQLModel
 
 from awaithumans.server.channels.slack.resolution import clear_handle_cache
+from awaithumans.server.core.permissions import Preset
 from awaithumans.server.db.models import (  # noqa: F401 — register models
     AuditEntry,
     EmailSenderIdentity,
@@ -34,7 +37,9 @@ from awaithumans.server.db.models import (  # noqa: F401 — register models
     Task,
     User,
 )
+from awaithumans.server.services import project_service
 from awaithumans.server.services.task_router import derive_implicit_assignee
+from tests.support.projects import grant_async, make_project_async
 
 
 @pytest.fixture(autouse=True)
@@ -55,13 +60,21 @@ async def session() -> AsyncGenerator[AsyncSession, None]:
     await engine.dispose()
 
 
+@pytest_asyncio.fixture
+async def pid(session: AsyncSession) -> str:
+    return (await project_service.ensure_default_project(session)).id
+
+
 async def _seed_user(
     session: AsyncSession,
     *,
     email: str | None = None,
     slack_user_id: str | None = None,
     active: bool = True,
+    member_of: str | None = "default",
+    preset: Preset = Preset.REVIEWER,
 ) -> User:
+    """Directory user; a member of `member_of` (None → no membership)."""
     user = User(
         email=email,
         slack_user_id=slack_user_id,
@@ -71,6 +84,8 @@ async def _seed_user(
     session.add(user)
     await session.commit()
     await session.refresh(user)
+    if member_of is not None:
+        await grant_async(session, user.id, preset, project=member_of)
     return user
 
 
@@ -96,7 +111,7 @@ def _patch_slack(*, resolved_user_id: str | None):
 
 @pytest.mark.asyncio
 async def test_handle_with_directory_match_becomes_assignee(
-    session: AsyncSession,
+    session: AsyncSession, pid: str
 ) -> None:
     alice = await _seed_user(session, email="alice@acme.com", slack_user_id="U_ALICE")
     with (
@@ -104,31 +119,27 @@ async def test_handle_with_directory_match_becomes_assignee(
         _patch_slack(resolved_user_id="U_ALICE")[1],
         _patch_slack(resolved_user_id="U_ALICE")[2],
     ):
-        result = await derive_implicit_assignee(session, ["slack:@alice"])
+        result = await derive_implicit_assignee(session, ["slack:@alice"], pid)
 
     assert result.user_id == alice.id
     assert result.email == "alice@acme.com"
 
 
 @pytest.mark.asyncio
-async def test_email_target_resolves_to_directory_user(
-    session: AsyncSession,
-) -> None:
+async def test_email_target_resolves_to_directory_user(session: AsyncSession, pid: str) -> None:
     bob = await _seed_user(session, email="bob@acme.com", slack_user_id="U_BOB")
     with (
         _patch_slack(resolved_user_id="U_BOB")[0],
         _patch_slack(resolved_user_id="U_BOB")[1],
         _patch_slack(resolved_user_id="U_BOB")[2],
     ):
-        result = await derive_implicit_assignee(session, ["slack:bob@acme.com"])
+        result = await derive_implicit_assignee(session, ["slack:bob@acme.com"], pid)
 
     assert result.user_id == bob.id
 
 
 @pytest.mark.asyncio
-async def test_user_id_target_resolves_directly(
-    session: AsyncSession,
-) -> None:
+async def test_user_id_target_resolves_directly(session: AsyncSession, pid: str) -> None:
     """`slack:@U_ALICE` → no need to call Slack API; the resolver
     returns the user_id as-is. The directory lookup still has to find
     the row."""
@@ -138,39 +149,35 @@ async def test_user_id_target_resolves_directly(
         _patch_slack(resolved_user_id="U_ALICE")[1],
         _patch_slack(resolved_user_id="U_ALICE")[2],
     ):
-        result = await derive_implicit_assignee(session, ["slack:@U_ALICE"])
+        result = await derive_implicit_assignee(session, ["slack:@U_ALICE"], pid)
 
     assert result.user_id == alice.id
 
 
 @pytest.mark.asyncio
-async def test_channel_sigil_does_not_derive(session: AsyncSession) -> None:
+async def test_channel_sigil_does_not_derive(session: AsyncSession, pid: str) -> None:
     """`slack:#approvals` is a broadcast — first-claim-wins flow handles
     assignment at click time, not at task creation. We must NOT pick
     a random directory user."""
     await _seed_user(session, email="alice@acme.com", slack_user_id="U_ALICE")
-    result = await derive_implicit_assignee(session, ["slack:#approvals"])
+    result = await derive_implicit_assignee(session, ["slack:#approvals"], pid)
     assert result.user_id is None
     assert result.email is None
 
 
 @pytest.mark.asyncio
-async def test_multiple_notify_entries_does_not_derive(
-    session: AsyncSession,
-) -> None:
+async def test_multiple_notify_entries_does_not_derive(session: AsyncSession, pid: str) -> None:
     """Multi-channel notify is ambiguous — operator clearly wanted
     notification fan-out. Picking one as "the" assignee would be
     wrong; stay unassigned and let the operator route manually if
     they care."""
     await _seed_user(session, email="alice@acme.com", slack_user_id="U_ALICE")
-    result = await derive_implicit_assignee(session, ["slack:@alice", "email:bob@acme.com"])
+    result = await derive_implicit_assignee(session, ["slack:@alice", "email:bob@acme.com"], pid)
     assert result.user_id is None
 
 
 @pytest.mark.asyncio
-async def test_target_not_in_directory_returns_empty(
-    session: AsyncSession,
-) -> None:
+async def test_target_not_in_directory_returns_empty(session: AsyncSession, pid: str) -> None:
     """Slack resolves @ghost → U_GHOST, but no directory user has
     that slack_user_id. The notifier still posts the DM (it does
     its own resolution); but we can't pin an `assigned_to_user_id`
@@ -180,14 +187,12 @@ async def test_target_not_in_directory_returns_empty(
         _patch_slack(resolved_user_id="U_GHOST")[1],
         _patch_slack(resolved_user_id="U_GHOST")[2],
     ):
-        result = await derive_implicit_assignee(session, ["slack:@ghost"])
+        result = await derive_implicit_assignee(session, ["slack:@ghost"], pid)
     assert result.user_id is None
 
 
 @pytest.mark.asyncio
-async def test_inactive_directory_user_skipped(
-    session: AsyncSession,
-) -> None:
+async def test_inactive_directory_user_skipped(session: AsyncSession, pid: str) -> None:
     """An inactive user in the directory must not be assigned a new
     task — that's the whole point of toggling `active=False`."""
     await _seed_user(session, email="alice@acme.com", slack_user_id="U_ALICE", active=False)
@@ -196,13 +201,13 @@ async def test_inactive_directory_user_skipped(
         _patch_slack(resolved_user_id="U_ALICE")[1],
         _patch_slack(resolved_user_id="U_ALICE")[2],
     ):
-        result = await derive_implicit_assignee(session, ["slack:@alice"])
+        result = await derive_implicit_assignee(session, ["slack:@alice"], pid)
     assert result.user_id is None
 
 
 @pytest.mark.asyncio
 async def test_email_channel_derives_when_recipient_is_directory_user(
-    session: AsyncSession,
+    session: AsyncSession, pid: str
 ) -> None:
     """`notify=["email:alice@..."]` → look up alice in the directory
     and pin her as assignee, mirroring the Slack DM derivation.
@@ -210,39 +215,63 @@ async def test_email_channel_derives_when_recipient_is_directory_user(
     have to claim — for recipients who already have directory rows
     the create-time path is cleaner."""
     user = await _seed_user(session, email="alice@acme.com")
-    result = await derive_implicit_assignee(session, ["email:alice@acme.com"])
+    result = await derive_implicit_assignee(session, ["email:alice@acme.com"], pid)
     assert result.user_id == user.id
     assert result.email == user.email
 
 
 @pytest.mark.asyncio
 async def test_email_channel_with_unknown_recipient_stays_unassigned(
-    session: AsyncSession,
+    session: AsyncSession, pid: str
 ) -> None:
-    """Recipient isn't in the directory yet → derivation can't pin
-    a user_id but still threads the address through so the email
-    channel knows where to send. The handoff endpoint claims at
-    click time when the user is auto-provisioned."""
-    result = await derive_implicit_assignee(session, ["email:nobody@acme.com"])
+    """Recipient isn't in the directory yet → not an eligible member,
+    so nothing is pinned (the email itself is still sent via `notify`).
+    Being emailed must not be a way into a project's cases."""
+    result = await derive_implicit_assignee(session, ["email:nobody@acme.com"], pid)
     assert result.user_id is None
-    assert result.email == "nobody@acme.com"
+    assert result.email is None
 
 
 @pytest.mark.asyncio
-async def test_email_channel_handles_identity_suffix(
-    session: AsyncSession,
-) -> None:
+async def test_email_channel_handles_identity_suffix(session: AsyncSession, pid: str) -> None:
     """`notify=["email+acme:alice@..."]` (identity-suffixed) works
     the same way — derivation looks up the recipient regardless of
     which identity routes the email."""
     user = await _seed_user(session, email="alice@acme.com")
-    result = await derive_implicit_assignee(session, ["email+acme-prod:alice@acme.com"])
+    result = await derive_implicit_assignee(session, ["email+acme-prod:alice@acme.com"], pid)
     assert result.user_id == user.id
 
 
 @pytest.mark.asyncio
-async def test_empty_notify_returns_empty(session: AsyncSession) -> None:
-    result = await derive_implicit_assignee(session, None)
+async def test_empty_notify_returns_empty(session: AsyncSession, pid: str) -> None:
+    result = await derive_implicit_assignee(session, None, pid)
     assert result.user_id is None
-    result = await derive_implicit_assignee(session, [])
+    result = await derive_implicit_assignee(session, [], pid)
+    assert result.user_id is None
+
+
+@pytest.mark.asyncio
+async def test_slack_target_not_member_of_project_stays_unassigned(
+    session: AsyncSession, pid: str
+) -> None:
+    """Directory user exists and Slack resolves them, but they're a
+    member of another project only → not derived."""
+    await make_project_async(session, "payments")
+    await _seed_user(session, email="alice@acme.com", slack_user_id="U_ALICE", member_of="payments")
+    with (
+        _patch_slack(resolved_user_id="U_ALICE")[0],
+        _patch_slack(resolved_user_id="U_ALICE")[1],
+        _patch_slack(resolved_user_id="U_ALICE")[2],
+    ):
+        result = await derive_implicit_assignee(session, ["slack:@alice"], pid)
+    assert result.user_id is None
+
+
+@pytest.mark.asyncio
+async def test_email_target_viewer_without_decide_stays_unassigned(
+    session: AsyncSession, pid: str
+) -> None:
+    """A view-only member can't decide, so they aren't pinned as assignee."""
+    await _seed_user(session, email="viewer@acme.com", preset=Preset.VIEWER)
+    result = await derive_implicit_assignee(session, ["email:viewer@acme.com"], pid)
     assert result.user_id is None

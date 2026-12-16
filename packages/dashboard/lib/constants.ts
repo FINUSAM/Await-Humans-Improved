@@ -54,3 +54,35 @@ export const GITHUB_URL = "https://github.com/awaithumans/awaithumans-human-in-t
 
 /** Shown in the sidebar footer. Bump on each dashboard release. */
 export const APP_VERSION = "v0.1.0 · alpha";
+
+/** localStorage key + same-tab event for the sidebar's project switcher. */
+export const SELECTED_PROJECT_STORAGE_KEY = "awaithumans.selectedProject";
+export const SELECTED_PROJECT_EVENT = "awaithumans:selected-project";
+
+/** Minimum characters before the add-member box searches the directory. */
+export const MEMBER_SEARCH_MIN_CHARS = 2;
+export const MEMBER_SEARCH_DEBOUNCE_MS = 250;
+
+/** Access-log page size on the project page. */
+export const ACCESS_LOG_PAGE_SIZE = 50;
+
+/** Mirrors the server's project slug rule (lowercase, digits, single dashes). */
+export const PROJECT_SLUG_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+export const PROJECT_SLUG_MAX_LENGTH = 64;
+export const PROJECT_NAME_MAX_LENGTH = 120;
+export const AGENT_KEY_MAX_NAME_LENGTH = 80;
+
+// Project webhooks — mirror WEBHOOK_URL_MAX_LENGTH / WEBHOOK_DESCRIPTION_MAX_LENGTH on the server.
+export const WEBHOOK_URL_MAX_LENGTH = 2000;
+export const WEBHOOK_DESCRIPTION_MAX_LENGTH = 200;
+
+/** Error detail the server returns when an embedded form tries to submit
+ * while decisions are dashboard-only (AWAITHUMANS_DECISIONS_DASHBOARD_ONLY). */
+export const EMBED_DECISIONS_DASHBOARD_ONLY = "decisions_dashboard_only";
+
+/** Mirrors MAX_APPROVAL_COMMENT_LENGTH in the server constants. */
+export const APPROVAL_COMMENT_MAX_LENGTH = 4000;
+
+/** Mirror the server limits on approval policy (utils/constants.py). */
+export const APPROVERS_PER_CASE_MAX = 10;
+export const SEND_BACKS_MAX = 5;

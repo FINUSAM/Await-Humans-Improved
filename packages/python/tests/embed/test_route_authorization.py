@@ -31,6 +31,10 @@ from awaithumans.server.routes import tasks as task_routes
 from awaithumans.server.services.embed_token_service import sign_embed_token
 from awaithumans.types import TaskStatus
 
+# Upstream channel decisions, kept behind DECISIONS_DASHBOARD_ONLY=False.
+pytestmark = pytest.mark.usefixtures("legacy_channel_decisions")
+
+
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 _SIGNING_SECRET = "x" * 32
@@ -185,3 +189,21 @@ def test_list_tasks_with_embed_bearer_returns_401_or_403(
         headers={"Authorization": f"Bearer {embed_token}"},
     )
     assert resp.status_code in (401, 403), resp.text
+
+
+# ─── Dashboard-only decisions (the fork's default) ───────────────────
+
+
+def test_dashboard_only_embed_cannot_complete(client: TestClient, embed_token: str) -> None:
+    """An embedded form names its end user only by the host app's say-so,
+    so it can't satisfy "only the assignee decides"."""
+    from awaithumans.server.core.config import settings
+
+    settings.DECISIONS_DASHBOARD_ONLY = True  # restored by legacy_channel_decisions
+    resp = client.post(
+        f"/api/tasks/{_TASK_ID}/complete",
+        json={"response": {"decision": "approved"}},
+        headers={"Authorization": f"Bearer {embed_token}"},
+    )
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "decisions_dashboard_only"

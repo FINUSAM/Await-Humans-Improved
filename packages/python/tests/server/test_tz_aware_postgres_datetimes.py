@@ -58,6 +58,32 @@ _ALREADY_TZ_AWARE_IN_MIGRATION: frozenset[tuple[str, str]] = frozenset(
         ("service_api_keys", "created_at"),
         ("service_api_keys", "last_used_at"),
         ("service_api_keys", "revoked_at"),
+        # 20261214_1200 (projects + access control) — tz-aware from the start.
+        ("projects", "created_at"),
+        ("projects", "updated_at"),
+        ("projects", "archived_at"),
+        ("project_memberships", "created_at"),
+        ("project_memberships", "updated_at"),
+        ("agent_keys", "created_at"),
+        ("agent_keys", "last_used_at"),
+        ("agent_keys", "revoked_at"),
+        # 20261216_1000_add_escalation_and_away.py
+        ("users", "away_until"),
+        ("case_events", "occurred_at"),
+        ("case_events", "prepared_at"),
+        ("webhook_subscriptions", "created_at"),
+        ("webhook_subscriptions", "failing_since"),
+        ("webhook_subscriptions", "alerted_at"),
+        ("webhook_subscriptions", "last_success_at"),
+        ("webhook_subscriptions", "last_failure_at"),
+        ("tasks", "remind_at"),
+        ("tasks", "escalate_at"),
+        ("tasks", "reminded_at"),
+        ("tasks", "escalated_at"),
+        # 20261215_1400_add_approval_chains.py
+        ("task_approvals", "created_at"),
+        ("task_approvals", "decided_at"),
+        ("access_log_entries", "created_at"),
         ("tasks", "response_redacted_at"),
     }
 )

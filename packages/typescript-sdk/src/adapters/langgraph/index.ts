@@ -54,7 +54,7 @@
  * const app = new Hono();
  * const handle = createLangGraphCallbackHandler({
  *   graph,
- *   payloadKey: process.env.AWAITHUMANS_PAYLOAD_KEY!,
+ *   webhookSecret: process.env.AWAITHUMANS_WEBHOOK_SECRET!,
  * });
  *
  * app.post("/awaithumans/cb", async (c) => {
@@ -87,6 +87,8 @@ import { generateIdempotencyKey } from "../../internal/idempotency.js";
 import {
 	serializeAssignTo,
 	serializeVerifierConfig,
+	serializeApprovals,
+	serializeEscalation,
 } from "../../internal/wire.js";
 import type { AssignTo, AwaitHumanOptions, VerifierConfig } from "../../types/index.js";
 
@@ -207,6 +209,9 @@ export async function awaitHuman<TPayload, TResponse>(
 		),
 		redact_payload: options.redactPayload ?? false,
 		callback_url: options.callbackUrl,
+		approvals: serializeApprovals(options.approvals),
+		action: options.action ?? null,
+		escalation: serializeEscalation(options.escalation),
 	};
 
 	const task = await createTaskOnServer({
@@ -405,14 +410,26 @@ export interface CallbackHandlerOptions {
 	command: CommandConstructorLike;
 
 	/**
-	 * The HMAC key the awaithumans server signs webhooks with. Read
-	 * from `AWAITHUMANS_PAYLOAD_KEY` on the server side; receivers
-	 * MUST have the same value. The server uses HKDF-SHA256 with
-	 * salt `b"awaithumans-webhook-v1"` and info `b"v1"` over this
-	 * key to derive the actual signing key — we mirror that derivation
-	 * below.
+	 * The awaithumans server's `AWAITHUMANS_WEBHOOK_SECRET`. Receivers
+	 * hold this instead of PAYLOAD_KEY, which also signs dashboard
+	 * sessions and must never leave the server. The server derives the
+	 * actual HMAC key with HKDF-SHA256 (salt `b"awaithumans-webhook-v1"`,
+	 * info `b"v1"`); we mirror that derivation below.
 	 */
-	payloadKey: string;
+	webhookSecret?: string;
+
+	/**
+	 * The previous webhook secret, accepted during rotation only.
+	 * Signatures are computed when a delivery is queued and retried for
+	 * up to 3 days, so keep this set until those retries have drained.
+	 */
+	previousWebhookSecret?: string;
+
+	/**
+	 * @deprecated Use `webhookSecret`. Only for servers that have not set
+	 * `AWAITHUMANS_WEBHOOK_SECRET` and still sign with PAYLOAD_KEY.
+	 */
+	payloadKey?: string;
 }
 
 export interface HandleCallbackInput {
@@ -437,7 +454,7 @@ export interface HandleCallbackResult {
  * Wrap the returned function in a Hono / Express / Fastify route.
  *
  * The handler:
- *   1. Verifies the HMAC signature against `payloadKey`. Bad sig → 401.
+ *   1. Verifies the HMAC signature against `webhookSecret`. Bad sig → 401.
  *   2. Parses the body. Bad JSON → 400.
  *   3. Calls `graph.invoke(new Command({resume: <body>}), {configurable:{thread_id}})`.
  *   4. Returns 200 on success. Any thrown error → 500.
@@ -449,6 +466,8 @@ export interface HandleCallbackResult {
 export function createLangGraphCallbackHandler(
 	options: CallbackHandlerOptions,
 ): (input: HandleCallbackInput) => Promise<HandleCallbackResult> {
+	// Fail at wiring time, not on the first webhook, if no secret is set.
+	candidateSecrets(options);
 	return async function handleCallback(
 		input: HandleCallbackInput,
 	): Promise<HandleCallbackResult> {
@@ -456,7 +475,7 @@ export function createLangGraphCallbackHandler(
 		const ok = await verifySignature({
 			body: bodyBytes,
 			signatureHeader: input.signatureHeader,
-			payloadKey: options.payloadKey,
+			keys: options,
 		});
 		if (!ok) {
 			return { status: 401, error: "Invalid awaithumans webhook signature." };
@@ -494,19 +513,45 @@ export function createLangGraphCallbackHandler(
 // than imported so the langgraph subpath stays a self-contained leaf.
 // If we grow a third adapter, this should move to `internal/webhook.ts`.
 
+interface WebhookKeyOptions {
+	webhookSecret?: string;
+	previousWebhookSecret?: string;
+	payloadKey?: string;
+}
+
 interface VerifySignatureInput {
 	body: Uint8Array;
 	signatureHeader: string | null | undefined;
-	payloadKey: string;
+	keys: WebhookKeyOptions;
+}
+
+function candidateSecrets(keys: WebhookKeyOptions): string[] {
+	const current = keys.webhookSecret ?? keys.payloadKey;
+	if (!current) {
+		throw new Error(
+			"awaithumans webhook verification needs `webhookSecret` " +
+				"(the server's AWAITHUMANS_WEBHOOK_SECRET).",
+		);
+	}
+	return keys.previousWebhookSecret
+		? [current, keys.previousWebhookSecret]
+		: [current];
 }
 
 async function verifySignature(input: VerifySignatureInput): Promise<boolean> {
+	const secrets = candidateSecrets(input.keys);
 	if (!input.signatureHeader) return false;
-	const expected = await signBody(input.body, input.payloadKey);
 	const supplied = input.signatureHeader.startsWith("sha256=")
 		? input.signatureHeader
 		: `sha256=${input.signatureHeader}`;
-	return constantTimeEqual(expected, supplied);
+	// Check every candidate (no short-circuit) so timing doesn't reveal
+	// which secret matched.
+	let ok = false;
+	for (const secret of secrets) {
+		const expected = await signBody(input.body, secret);
+		ok = constantTimeEqual(expected, supplied) || ok;
+	}
+	return ok;
 }
 
 /**
@@ -516,9 +561,9 @@ async function verifySignature(input: VerifySignatureInput): Promise<boolean> {
  */
 export async function signBody(
 	body: Uint8Array,
-	payloadKey: string,
+	secret: string,
 ): Promise<string> {
-	const hkdfKey = await deriveHmacKey(payloadKey);
+	const hkdfKey = await deriveHmacKey(secret);
 	const cryptoKey = await crypto.subtle.importKey(
 		"raw",
 		hkdfKey as unknown as BufferSource,
@@ -534,9 +579,9 @@ export async function signBody(
 	return `sha256=${bytesToHex(new Uint8Array(sig))}`;
 }
 
-async function deriveHmacKey(payloadKey: string): Promise<Uint8Array> {
+async function deriveHmacKey(secret: string): Promise<Uint8Array> {
 	const enc = new TextEncoder();
-	const rawIkm = base64UrlDecode(payloadKey);
+	const rawIkm = base64UrlDecode(secret);
 	const ikmRaw = await crypto.subtle.importKey(
 		"raw",
 		rawIkm as unknown as BufferSource,

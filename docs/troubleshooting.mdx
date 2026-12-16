@@ -47,6 +47,12 @@ Slack broadcast claim race lost.
 
 **Fix:** Move on. The dashboard / DM tells you who won.
 
+### assignee-not-found
+
+`assign_to` named a person (an email, a list of emails, or `UserAssignment` / `{"user_id": ...}`) and none of them is an **active member of the task's project holding `decide_cases`**. The task is **not** created — previously it was created unassigned and nobody could complete it.
+
+**Fix:** Add the person to the project as a Reviewer (dashboard → Projects → Members), reactivate them if they're deactivated, or route by role/pool instead. Check the agent key belongs to the project you expect — routing never crosses projects. See [Projects and access control](/self-hosting/projects-and-access).
+
 ### user-not-found
 
 Lookup by email or ID returned nothing.

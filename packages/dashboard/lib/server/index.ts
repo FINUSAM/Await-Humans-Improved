@@ -6,14 +6,28 @@
  */
 
 export type {
+	AccessLogEntry,
+	Approval,
+	AgentKey,
+	AssigneeCandidate,
 	AuditEntry,
+	AwayStatus,
 	CompleteTaskRequest,
+	CreatedAgentKey,
 	HealthResponse,
+	MemberCandidate,
+	Permission,
+	PermissionCatalog,
+	Preset,
+	Project,
+	ProjectAccess,
+	ProjectMember,
 	Task,
 	TaskStatus,
 } from "@/lib/types";
 
 export { fetchAuditTrail } from "./audit";
+export { clearAway, fetchAway, fetchDelegateCandidates, setAway } from "./away";
 export {
 	createFirstOperator,
 	fetchMe,
@@ -47,8 +61,37 @@ export {
 	type TaskStats,
 	type TaskStatsByDay,
 } from "./stats";
+export {
+	createAgentKey,
+	createProject,
+	fetchAccessLog,
+	fetchAgentKeys,
+	fetchMembers,
+	fetchPermissionCatalog,
+	fetchProject,
+	fetchProjects,
+	removeMember,
+	revokeAgentKey,
+	searchMemberCandidates,
+	setMember,
+	updateProject,
+	type SetMemberBody,
+} from "./projects";
 export { fetchSystemStatus, type SystemStatus } from "./status";
-export { cancelTask, claimTask, completeTask, deleteTask, fetchTask, fetchTasks } from "./tasks";
+export {
+	cancelTask,
+	claimTask,
+	completeTask,
+	deleteTask,
+	fetchApprovalCandidates,
+	fetchApprovals,
+	fetchAssigneeCandidates,
+	fetchTask,
+	fetchTasks,
+	reassignApproval,
+	reassignTask,
+	reviewTask,
+} from "./tasks";
 export {
 	clearUserPassword,
 	createUser,
@@ -61,3 +104,10 @@ export {
 	type User,
 	type UserListFilters,
 } from "./users";
+export {
+	createWebhook,
+	deleteWebhook,
+	fetchCaseEventTypes,
+	fetchWebhooks,
+	retryFailedWebhook,
+} from "./webhooks";

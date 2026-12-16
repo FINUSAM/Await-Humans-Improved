@@ -4,6 +4,8 @@ Import from here, not from individual files:
     from awaithumans.types import TaskStatus, AwaitHumanOptions, VerifierConfig
 """
 
+from awaithumans.types.approval import ApprovalStage
+from awaithumans.types.escalation import EscalationPolicy
 from awaithumans.types.form import (
     FORM_DEFINITION_VERSION,
     FormDefinition,
@@ -30,7 +32,9 @@ from awaithumans.types.verification import (
 )
 
 __all__ = [
+    "ApprovalStage",
     "AssignTo",
+    "EscalationPolicy",
     "AwaitHumanOptions",
     "FORM_DEFINITION_VERSION",
     "FormDefinition",

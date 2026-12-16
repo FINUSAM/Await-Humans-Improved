@@ -43,6 +43,14 @@ class Task(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     idempotency_key: str = Field(index=True)
 
+    # Isolation boundary. Every task belongs to exactly one project; who
+    # can see, decide or cancel it is resolved against that project's
+    # permission grants. Nullable only at the DB layer for the migration.
+    project_id: str | None = Field(default=None, foreign_key="projects.id", index=True)
+    # The agent key that created the task (null for the legacy admin
+    # token). Agent keys may only read / poll / cancel their own tasks.
+    created_by_agent_key_id: str | None = Field(default=None, index=True)
+
     # Task description
     task: str = Field(description="Human-readable task description.")
     payload: dict[str, Any] = Field(sa_column=Column(JSON), default_factory=dict)
@@ -157,6 +165,39 @@ class Task(SQLModel, table=True):
     # completer isn't in the directory (raw admin-bearer call).
     completed_by_user_id: str | None = Field(default=None, index=True)
     completed_via_channel: str | None = Field(default=None)
+
+    # ── Approval chain (see db/models/task_approval.py) ──────────────
+    # Review stages after the analyst's decision, as sent by the agent
+    # (list of ApprovalStage dicts). None → the analyst's decision is final.
+    approval_chain: list[dict[str, Any]] | None = Field(sa_column=Column(JSON), default=None)
+    # 0 = waiting for the analyst; n = waiting for review stage n.
+    approval_stage: int = Field(default=0)
+    # Bumped on every send-back.
+    approval_round: int = Field(default=0)
+    # The analyst's decision while reviewers look at it; becomes
+    # `response` when the last stage approves.
+    proposed_response: dict[str, Any] | None = Field(sa_column=Column(JSON), default=None)
+    # The exact action the agent will take if approved (immutable), and
+    # the SHA-256 of its canonical JSON.
+    action: dict[str, Any] | None = Field(sa_column=Column(JSON), default=None)
+    action_fingerprint: str | None = Field(default=None, max_length=64)
+
+    # ── Reminders and escalation (see services/escalation_service.py) ──
+    # Per-case override of the project policy, as sent by the agent:
+    # {"remind_at_percent", "escalate_at_percent", "role"}.
+    escalation_policy: dict[str, Any] | None = Field(sa_column=Column(JSON), default=None)
+    # Rescheduled every time the case reaches someone new; the
+    # scheduler stamps reminded_at / escalated_at when it acts.
+    remind_at: datetime | None = Field(
+        default=None, sa_column=tz_timestamp_column(nullable=True, index=True)
+    )
+    escalate_at: datetime | None = Field(
+        default=None, sa_column=tz_timestamp_column(nullable=True, index=True)
+    )
+    reminded_at: datetime | None = Field(default=None, sa_column=tz_timestamp_column(nullable=True))
+    escalated_at: datetime | None = Field(
+        default=None, sa_column=tz_timestamp_column(nullable=True)
+    )
 
     __table_args__ = (
         Index(

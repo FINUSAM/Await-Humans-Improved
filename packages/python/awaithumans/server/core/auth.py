@@ -25,6 +25,8 @@ The middleware enforces auth before routes run:
   assets) skip the check
 - a valid `Authorization: Bearer <ADMIN_API_TOKEN>` acts as a skeleton
   key for automation (CI, ops scripts)
+- a valid `Authorization: Bearer ah_ak_...` project agent key identifies
+  an AI agent scoped to one project (`request.state.agent_ctx`)
 - otherwise a valid session cookie is required, else 401
 """
 
@@ -44,9 +46,11 @@ from fastapi import Request, status
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from awaithumans.server.core.agent_context import AgentContext
 from awaithumans.server.core.config import settings
 from awaithumans.server.core.encryption import get_key
 from awaithumans.utils.constants import (
+    AGENT_KEY_PREFIX,
     DASHBOARD_SESSION_COOKIE_NAME,
     DASHBOARD_SESSION_HKDF_INFO,
     DASHBOARD_SESSION_HKDF_SALT,
@@ -177,6 +181,26 @@ def _is_public_path(path: str) -> bool:
     return any(path.startswith(p) for p in _PUBLIC_PREFIXES)
 
 
+def _bearer(request: Request) -> str | None:
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return auth_header.split(" ", 1)[1].strip() or None
+    return None
+
+
+async def _agent_context(raw_key: str) -> AgentContext | None:
+    """Verify a project agent key against the DB (short-lived session)."""
+    # Imported lazily: the services layer imports core modules.
+    from awaithumans.server.db.connection import get_async_session_factory
+    from awaithumans.server.services.agent_key_service import verify_agent_key
+
+    async with get_async_session_factory()() as session:
+        row = await verify_agent_key(session, raw_key)
+        if row is None:
+            return None
+        return AgentContext(key_id=row.id, project_id=row.project_id, name=row.name)
+
+
 def _has_valid_admin_token(request: Request) -> bool:
     """Admin bearer token — automation escape hatch. Accepts either
     `Authorization: Bearer <token>` (standard) or `X-Admin-Token:
@@ -224,6 +248,17 @@ class DashboardAuthMiddleware(BaseHTTPMiddleware):
         # embed access (currently `/api/tasks/{id}` and
         # `/api/tasks/{id}/complete`) check this themselves.
         if getattr(request.state, "embed_ctx", None) is not None:
+            return await call_next(request)
+
+        bearer = _bearer(request)
+        if bearer is not None and bearer.startswith(AGENT_KEY_PREFIX):
+            agent = await _agent_context(bearer)
+            if agent is None:
+                return JSONResponse(
+                    {"detail": "Invalid or revoked agent key."},
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                )
+            request.state.agent_ctx = agent
             return await call_next(request)
 
         if _has_valid_admin_token(request):

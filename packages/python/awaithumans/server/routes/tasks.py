@@ -16,20 +16,23 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from awaithumans.server.channels.case_alerts import send_alerts
 from awaithumans.server.channels.email import notify_task as notify_task_email
 from awaithumans.server.channels.slack import notify_task as notify_task_slack
 from awaithumans.server.channels.slack.post_completion import (
     update_slack_messages_for_task,
 )
-from awaithumans.server.core.admin_auth import require_admin
 from awaithumans.server.core.auth import SessionClaims
+from awaithumans.server.core.caller import resolve_caller
+from awaithumans.server.core.config import settings
 from awaithumans.server.core.embed_auth import get_embed_ctx
 from awaithumans.server.core.task_auth import (
-    caller_is_operator,
-    caller_user_id,
-    require_operator_or_admin,
+    require_task_audit,
+    require_task_cancel,
+    require_task_claim,
     require_task_complete,
     require_task_read,
+    task_list_scope,
 )
 from awaithumans.server.db.connection import get_session
 from awaithumans.server.db.models import Task, TaskStatus, User
@@ -40,7 +43,13 @@ from awaithumans.server.schemas import (
     PollResponse,
     TaskResponse,
 )
+from awaithumans.server.services import escalation_service
+from awaithumans.server.services.escalation_service import ASSIGNED, REVIEW
 from awaithumans.server.services.exceptions import TaskNotFoundError
+from awaithumans.server.services.project_service import (
+    get_project,
+    resolve_project_for_new_task,
+)
 from awaithumans.server.services.task_service import (
     cancel_task,
     claim_task,
@@ -143,16 +152,15 @@ async def create_task_route(
     body: CreateTaskRequest,
     background_tasks: BackgroundTasks,
     response: Response,
+    request: Request,
     session: AsyncSession = Depends(get_session),
-    _admin: None = Depends(require_admin),
 ) -> TaskResponse:
     """Create a new HITL task (or return existing if idempotency key matches).
 
-    Admin-only — agents call this with the `ADMIN_API_TOKEN` Bearer.
-    Operators can also create tasks from the dashboard for ad-hoc
-    workflows. Logged-in non-operators have no business creating tasks
-    (the agent owns the contract that tasks are an output of code, not
-    a UI button).
+    Agents only: a project agent key (task lands in the key's project)
+    or the legacy admin token (task lands in `body.project`, else the
+    default project). Dashboard users can't create cases — cases are an
+    output of agent code, not a UI button.
 
     Channel notifications fire in a FastAPI BackgroundTask *after* the
     response is sent, so a slow Slack API call never blocks task creation
@@ -163,8 +171,23 @@ async def create_task_route(
     matching Stripe's idempotency contract. Clients that need to
     distinguish a fresh creation from a replay read the header.
     """
+    caller = await resolve_caller(request, session)
+    if caller.kind == "agent":
+        project = await get_project(session, caller.agent_project_id or "")
+        if body.project is not None and body.project not in (project.id, project.slug):
+            raise HTTPException(
+                status_code=403, detail="This agent key can only create cases in its own project."
+            )
+        project = await resolve_project_for_new_task(session, project.id)
+    elif caller.kind == "admin_token":
+        project = await resolve_project_for_new_task(session, body.project)
+    else:
+        raise HTTPException(status_code=403, detail="Cases are created by agents, not users.")
+
     task, was_newly_created = await create_task(
         session,
+        project_id=project.id,
+        created_by_agent_key_id=caller.agent_key_id,
         task=body.task,
         payload=body.payload,
         payload_schema=body.payload_schema,
@@ -180,6 +203,11 @@ async def create_task_route(
         task_metadata=body.task_metadata,
         initial_response=body.initial_response,
         redact_response_after_submit=body.redact_response_after_submit,
+        approvals=(
+            [s.model_dump(exclude_none=True) for s in body.approvals] if body.approvals else None
+        ),
+        action=body.action,
+        escalation=body.escalation.model_dump(exclude_none=True) if body.escalation else None,
     )
 
     # Replay header: clients that care about distinguishing fresh
@@ -213,6 +241,11 @@ async def create_task_route(
             redact_payload=task.redact_payload,
             notify=body.notify,
             form_definition=task.form_definition,
+        )
+    elif was_newly_created and task.assigned_to_user_id:
+        # No explicit notify list: tell the routed assignee directly.
+        background_tasks.add_task(
+            send_alerts, await escalation_service.holder_alerts(session, task, ASSIGNED)
         )
 
     return await _task_to_response_with_lookup(session, task)
@@ -249,6 +282,7 @@ async def list_tasks_route(
             "within terminal (`status=` wins when both are set)."
         ),
     ),
+    project: str | None = Query(None, description="Only tasks in this project (slug or id)."),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_session),
@@ -267,32 +301,21 @@ async def list_tasks_route(
     endpoint — block them before any scoping logic."""
     if get_embed_ctx(request) is not None:
         raise HTTPException(status_code=403, detail="embed_token_cannot_list_tasks")
-    if caller_is_operator(request) or getattr(request.state, "auth_admin_token", False):
-        scoped_assigned_user_id: str | None = None
-    else:
-        # Non-operator session — force scope to the caller's own tasks
-        # regardless of the `assigned_to` query param. Honouring the
-        # client-supplied filter would let a non-operator pass any
-        # email and read those tasks. Same goes for `unassigned=true`:
-        # a reviewer asking to see "all unassigned" would expand their
-        # visibility past their own queue.
-        user_id = caller_user_id(request)
-        if user_id is None:
-            # Should be unreachable — middleware would have 401'd.
-            return []
-        scoped_assigned_user_id = user_id
-        assigned_to = None
-        unassigned = False
+    # The scope is the security control: projects where the caller holds
+    # view_cases, plus tasks assigned to them. Client filters only narrow it.
+    scope = await task_list_scope(request, session)
+    project_id = (await get_project(session, project)).id if project else None
 
     tasks = await list_tasks(
         session,
         status=status,
         assigned_to_query=assigned_to,
-        assigned_to_user_id=scoped_assigned_user_id,
         unassigned=unassigned,
         terminal=terminal,
         limit=limit,
         offset=offset,
+        scope=scope,
+        project_id=project_id,
     )
     users_by_id = await _build_user_index(session, tasks)
     return [
@@ -321,7 +344,7 @@ async def get_task_route(
         return await _task_to_response_with_lookup(session, task)
     # Cookie / admin-bearer path.
     task = await get_task(session, task_id)
-    require_task_read(request, task)
+    await require_task_read(request, session, task)
     return await _task_to_response_with_lookup(session, task)
 
 
@@ -349,6 +372,10 @@ async def complete_task_route(
     if embed_ctx is not None:
         if embed_ctx.task_id != task_id:
             raise HTTPException(status_code=403, detail="task_outside_token_scope")
+        if settings.DECISIONS_DASHBOARD_ONLY:
+            # Embedded forms identify the end user only by the host
+            # app's say-so, so they can't satisfy "only the assignee".
+            raise HTTPException(status_code=403, detail="decisions_dashboard_only")
         task = await complete_task(
             session,
             task_id=task_id,
@@ -369,24 +396,21 @@ async def complete_task_route(
     # submitting via the dashboard form would otherwise burn an
     # attempt and ship the (potentially sensitive) payload to the LLM.
     existing = await get_task(session, task_id)
-    require_task_complete(request, existing)
+    caller = await require_task_complete(request, session, existing)
 
-    completer_email = body.completed_by_email
-    if not completer_email:
-        completer_email = await _session_user_email(request, session)
-
-    # Stamp the user_id from the session cookie too — for Slack-only
-    # users (no email column), email-only attribution leaves the audit
-    # trail showing "—" and the operator can't tell who pressed submit.
-    completer_user_id = caller_user_id(request)
-
+    # Attribution comes from the session only. The request body's
+    # `completed_by_email` / `completed_via_channel` are ignored here:
+    # a decision is recorded as made by whoever is signed in, in the
+    # dashboard, and the client can't say otherwise.
+    assert caller.user_id is not None  # require_task_complete only admits users
     task = await complete_task(
         session,
         task_id=task_id,
         response=body.response,
-        completed_by_email=completer_email,
-        completed_by_user_id=completer_user_id,
-        completed_via_channel=body.completed_via_channel,
+        completed_by_email=await _session_user_email(request, session),
+        completed_by_user_id=caller.user_id,
+        completed_via_channel="dashboard",
+        assignee_user_id=caller.user_id,
     )
 
     # Enqueue the outbound webhook (the actual POST happens via the
@@ -404,6 +428,11 @@ async def complete_task_route(
     # already completed the task. Best-effort, runs after response.
     if task.status in TERMINAL_STATUSES_SET:
         background_tasks.add_task(update_slack_messages_for_task, task.id)
+    elif task.status == TaskStatus.SUBMITTED and task.approval_chain:
+        # The decision went to review: tell the first stage's approvers.
+        background_tasks.add_task(
+            send_alerts, await escalation_service.holder_alerts(session, task, REVIEW)
+        )
 
     return await _task_to_response_with_lookup(session, task)
 
@@ -443,20 +472,9 @@ async def claim_task_route(
     pin as the assignee. If you find yourself wanting to "admin-claim"
     a task, log in to the dashboard with your operator account first.
     """
-    require_operator_or_admin(request)
-
-    user_id = caller_user_id(request)
-    if user_id is None:
-        # Admin bearer with no session → no human identity to claim as.
-        from fastapi import HTTPException
-
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Claim requires a logged-in operator session. "
-                "Admin bearer tokens have no user identity to assign."
-            ),
-        )
+    caller = await require_task_claim(request, session, await get_task(session, task_id))
+    user_id = caller.user_id
+    assert user_id is not None  # require_task_claim only admits users
 
     claimer_email = await _session_user_email(request, session)
     task = await claim_task(
@@ -482,7 +500,7 @@ async def cancel_task_route(
     the dashboard "Cancel" button. Non-operator humans don't get to
     cancel — that would let a reviewer kill a task they were assigned
     to before completing it, which the agent won't expect."""
-    require_operator_or_admin(request)
+    await require_task_cancel(request, session, await get_task(session, task_id))
     task = await cancel_task(session, task_id)
 
     # Cancellation is also a terminal transition the durable adapter
@@ -500,14 +518,10 @@ async def cancel_task_route(
     return await _task_to_response_with_lookup(session, task)
 
 
-@router.delete(
-    "/{task_id}",
-    status_code=204,
-    response_class=Response,
-    dependencies=[Depends(require_admin)],
-)
+@router.delete("/{task_id}", status_code=204, response_class=Response)
 async def delete_task_route(
     task_id: str,
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """Hard delete a task. Operator-only surface.
@@ -516,6 +530,10 @@ async def delete_task_route(
     this removes the row entirely. Audit entries aren't cascaded —
     they persist as a historical record of what happened, orphaned.
     """
+    # Hard delete erases a case; no project permission grants it. Only the
+    # automation token (ops scripts with direct infrastructure access).
+    if not getattr(request.state, "auth_admin_token", False):
+        raise HTTPException(status_code=403, detail="Deleting cases requires the admin token.")
     if not await delete_task(session, task_id):
         raise TaskNotFoundError(task_id)
     return Response(status_code=204)
@@ -548,7 +566,7 @@ async def poll_task_route(
         # Authorise once on the initial read; the assignee/operator
         # status of the caller doesn't change inside the long-poll
         # window, so re-checking each second would just be busywork.
-        require_task_read(request, task)
+        await require_task_read(request, session, task)
 
         if task.status in TERMINAL_STATUSES_SET:
             return PollResponse(
@@ -604,6 +622,6 @@ async def get_audit_trail_route(
     only read tasks where `assigned_to_user_id == claims.user_id`.
     """
     task = await get_task(session, task_id)  # raises TaskNotFoundError
-    require_task_read(request, task)
+    await require_task_audit(request, session, task)
     entries = await get_audit_trail(session, task.id)
     return [AuditEntryResponse.model_validate(e) for e in entries]

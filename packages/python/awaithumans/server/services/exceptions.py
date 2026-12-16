@@ -104,6 +104,26 @@ class TaskAlreadyClaimedError(ServiceError):
         super().__init__(f"Task '{task_id}' was already claimed by another user.")
 
 
+class AssigneeNotFoundError(ServiceError):
+    """`assign_to` named a user (by email or id) — or a list of emails —
+    with nobody among them who is an active member of the task's project
+    holding decide_cases. Failing the create beats leaving the task
+    unassigned, where nobody is allowed to complete it, and stops agents
+    routing cases to people outside their project."""
+
+    status_code = 422
+    error_code = "ASSIGNEE_NOT_FOUND"
+    docs_path = "assignee-not-found"
+
+    def __init__(self, target: str) -> None:
+        self.target = target
+        super().__init__(
+            f"assign_to names nobody who is an active member of this project with "
+            f"decide_cases ({target}). "
+            "Add them to the project as a reviewer, or route by role/pool."
+        )
+
+
 class UserNoAddressError(ServiceError):
     """At least one delivery address (email or slack pair) must be set —
     a user with neither is unreachable and useless for routing."""
@@ -319,3 +339,224 @@ class ServiceKeyNotFoundError(ServiceError):
 
     def __init__(self) -> None:
         super().__init__("Service key not recognised or revoked.")
+
+
+# ─── Projects & access control ────────────────────────────────────────
+
+
+class ProjectNotFoundError(ServiceError):
+    status_code = 404
+    error_code = "PROJECT_NOT_FOUND"
+    docs_path = "project-not-found"
+
+    def __init__(self, ref: str) -> None:
+        self.ref = ref
+        super().__init__(f"Project '{ref}' not found.")
+
+
+class ProjectSlugTakenError(ServiceError):
+    status_code = 409
+    error_code = "PROJECT_SLUG_TAKEN"
+    docs_path = "project-slug-taken"
+
+    def __init__(self, slug: str) -> None:
+        self.slug = slug
+        super().__init__(f"A project with slug '{slug}' already exists.")
+
+
+class InvalidProjectError(ServiceError):
+    status_code = 422
+    error_code = "INVALID_PROJECT"
+    docs_path = "invalid-project"
+
+
+class ProjectArchivedError(ServiceError):
+    status_code = 409
+    error_code = "PROJECT_ARCHIVED"
+    docs_path = "project-archived"
+
+    def __init__(self, slug: str) -> None:
+        self.slug = slug
+        super().__init__(
+            f"Project '{slug}' is archived: it accepts no new cases, members or agent keys."
+        )
+
+
+class PermissionEscalationError(ServiceError):
+    """A member manager tried to grant or revoke a permission they don't
+    hold themselves (Jenkins matrix rule)."""
+
+    status_code = 403
+    error_code = "PERMISSION_ESCALATION"
+    docs_path = "permission-escalation"
+
+    def __init__(self, permissions: list[str]) -> None:
+        self.permissions = permissions
+        super().__init__(
+            "You can only grant or revoke permissions you hold yourself. "
+            f"Not held: {', '.join(permissions)}."
+        )
+
+
+class LastProjectManagerError(ServiceError):
+    status_code = 409
+    error_code = "LAST_PROJECT_MANAGER"
+    docs_path = "last-project-manager"
+
+    def __init__(self, project_slug: str) -> None:
+        self.project_slug = project_slug
+        super().__init__(
+            f"This would leave project '{project_slug}' with nobody who can manage "
+            "members. Grant manage_members to someone else first."
+        )
+
+
+class MembershipNotFoundError(ServiceError):
+    status_code = 404
+    error_code = "MEMBERSHIP_NOT_FOUND"
+    docs_path = "membership-not-found"
+
+    def __init__(self, project_slug: str, user_id: str) -> None:
+        super().__init__(f"User '{user_id}' is not a member of project '{project_slug}'.")
+
+
+class AgentKeyNotFoundError(ServiceError):
+    status_code = 404
+    error_code = "AGENT_KEY_NOT_FOUND"
+    docs_path = "agent-key-not-found"
+
+    def __init__(self, key_id: str) -> None:
+        super().__init__(f"Agent key '{key_id}' not found in this project.")
+
+
+class TaskNotAssignedToCallerError(ServiceError):
+    """Only the person a case is assigned to can decide it. Raised when
+    the assignment changed between the permission check and the write
+    (a reassign landed first), so the atomic update matched nothing."""
+
+    status_code = 403
+    error_code = "TASK_NOT_ASSIGNED_TO_YOU"
+    docs_path = "task-not-assigned-to-you"
+
+    def __init__(self, task_id: str) -> None:
+        self.task_id = task_id
+        super().__init__(
+            f"Task '{task_id}' is not assigned to you. Only the assignee can decide it; "
+            "claim it first, or ask someone with reassign_cases to assign it to you."
+        )
+
+
+class ReassignTargetNotEligibleError(ServiceError):
+    """A case can only be reassigned to an active member of its project
+    who holds decide_cases."""
+
+    status_code = 422
+    error_code = "REASSIGN_TARGET_NOT_ELIGIBLE"
+    docs_path = "reassign-target-not-eligible"
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id = user_id
+        super().__init__(
+            f"User '{user_id}' can't be assigned this case: they must be an active member "
+            "of the case's project with the decide_cases permission."
+        )
+
+
+class InvalidApprovalChainError(ServiceError):
+    """The agent's `approvals` list is malformed."""
+
+    status_code = 422
+    error_code = "INVALID_APPROVAL_CHAIN"
+    docs_path = "invalid-approval-chain"
+
+
+class ApprovalChainBelowMinimumError(ServiceError):
+    """The project requires more people per case than the agent asked for."""
+
+    status_code = 422
+    error_code = "APPROVAL_CHAIN_BELOW_PROJECT_MINIMUM"
+    docs_path = "approval-chain-below-project-minimum"
+
+    def __init__(self, project_slug: str, minimum: int, requested: int) -> None:
+        self.minimum = minimum
+        self.requested = requested
+        super().__init__(
+            f"Project '{project_slug}' requires at least {minimum} people to decide each case "
+            f"(the analyst plus approvers); this request has {requested}. Add review stages "
+            "with `approvals=[...]`."
+        )
+
+
+class TaskAwaitingApprovalError(ServiceError):
+    """The analyst's decision is with reviewers; it can't be re-submitted now."""
+
+    status_code = 409
+    error_code = "TASK_AWAITING_APPROVAL"
+    docs_path = "task-awaiting-approval"
+
+    def __init__(self, task_id: str) -> None:
+        self.task_id = task_id
+        super().__init__(
+            f"Task '{task_id}' is waiting for approvals. Reviewers approve it or send it back."
+        )
+
+
+class NoPendingApprovalError(ServiceError):
+    """The caller has no open review slot at the case's current stage."""
+
+    status_code = 403
+    error_code = "NO_PENDING_APPROVAL"
+    docs_path = "no-pending-approval"
+
+    def __init__(self, task_id: str) -> None:
+        self.task_id = task_id
+        super().__init__(f"You have no approval waiting on task '{task_id}' at its current stage.")
+
+
+class SendBackCommentRequiredError(ServiceError):
+    status_code = 422
+    error_code = "SEND_BACK_COMMENT_REQUIRED"
+    docs_path = "send-back-comment-required"
+
+    def __init__(self) -> None:
+        super().__init__("Sending a case back needs a comment telling the analyst why.")
+
+
+class InvalidAwayError(ServiceError):
+    """Out-of-office settings that can't be applied."""
+
+    status_code = 422
+    error_code = "INVALID_OUT_OF_OFFICE"
+    docs_path = "invalid-out-of-office"
+
+
+class InvalidEscalationPolicyError(ServiceError):
+    """The agent's `escalation` settings are malformed."""
+
+    status_code = 422
+    error_code = "INVALID_ESCALATION_POLICY"
+    docs_path = "invalid-escalation-policy"
+
+
+class InvalidWebhookSubscriptionError(ServiceError):
+    """A project webhook subscription's URL or event types are invalid."""
+
+    status_code = 422
+    error_code = "INVALID_WEBHOOK_SUBSCRIPTION"
+    docs_path = "invalid-webhook-subscription"
+
+
+class WebhookSubscriptionNotFoundError(ServiceError):
+    """No such webhook subscription in this project."""
+
+    status_code = 404
+    error_code = "WEBHOOK_SUBSCRIPTION_NOT_FOUND"
+    docs_path = "webhook-subscription-not-found"
+
+
+class WebhookSubscriptionLimitError(ServiceError):
+    """The project already has the maximum number of webhook subscriptions."""
+
+    status_code = 409
+    error_code = "WEBHOOK_SUBSCRIPTION_LIMIT"
+    docs_path = "webhook-subscription-limit"

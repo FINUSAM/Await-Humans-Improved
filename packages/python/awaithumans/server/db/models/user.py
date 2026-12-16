@@ -49,7 +49,13 @@ class User(SQLModel, table=True):
     pool: str | None = Field(default=None)
 
     # ── Auth ─────────────────────────────────────────────────────────
+    # Platform admin: manages projects and the user directory. Grants NO
+    # access to any project's cases — that needs explicit project
+    # permissions (see server/core/permissions.py).
     is_operator: bool = Field(default=False)
+    # Read-only access to every project's cases and decision trails, for
+    # compliance / internal audit. Can't decide, cancel or manage anything.
+    is_platform_auditor: bool = Field(default=False)
     password_hash: str | None = Field(default=None)
 
     # ── State ────────────────────────────────────────────────────────
@@ -58,6 +64,11 @@ class User(SQLModel, table=True):
     # new hires get picked ahead of veterans (correct default — their
     # queue is empty). Updated transactionally when the router picks
     # this user.
+    # Out of office: while `away_until` is in the future the router skips
+    # this person, and cases addressed to them go to `delegate_user_id`
+    # where the delegate can decide in that project.
+    away_until: datetime | None = Field(default=None, sa_column=tz_timestamp_column(nullable=True))
+    delegate_user_id: str | None = Field(default=None)
     last_assigned_at: datetime | None = Field(
         default=None,
         sa_column=tz_timestamp_column(nullable=True),

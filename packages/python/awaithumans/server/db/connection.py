@@ -9,13 +9,16 @@ import logging
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
+from alembic.config import Config as AlembicConfig
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
 from alembic import command
-from alembic.config import Config as AlembicConfig
 from awaithumans.server.core.config import settings
+
+# Registers the listener that records a case event alongside each audit entry.
+from awaithumans.server.db import case_event_capture  # noqa: F401, E402
 
 # Columns that pre-PR-6 alembic migrations created as
 # `TIMESTAMP WITHOUT TIME ZONE`. On Postgres asyncpg refuses to bind
@@ -29,6 +32,7 @@ from awaithumans.server.core.config import settings
 #
 # Already tz-aware in their original migration (skipped):
 #   service_api_keys.{created_at,last_used_at,revoked_at} — 20260508_0510
+#   projects, project_memberships, agent_keys, access_log_entries — 20261214_1200
 _NAIVE_TIMESTAMP_COLUMNS: tuple[tuple[str, str], ...] = (
     ("audit_entries", "created_at"),
     ("consumed_email_tokens", "consumed_at"),

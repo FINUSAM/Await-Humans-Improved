@@ -1,4 +1,5 @@
 import { EmailIdentities } from "@/components/settings/email-identities";
+import { OutOfOffice } from "@/components/settings/out-of-office";
 import { SlackWorkspaces } from "@/components/settings/slack-workspaces";
 import { SystemStatusCard } from "@/components/settings/system-status";
 import { UsersManagement } from "@/components/settings/users";
@@ -14,6 +15,7 @@ export default function SettingsPage() {
 			</div>
 
 			<div className="space-y-10">
+				<OutOfOffice />
 				<SystemStatusCard />
 				<UsersManagement />
 				<SlackWorkspaces />

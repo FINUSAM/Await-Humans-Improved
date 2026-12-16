@@ -16,7 +16,14 @@ from awaithumans.server.core.encryption import (
     get_key,
     reset_key_cache,
 )
-from awaithumans.utils.constants import DISCOVERY_FILE_NAME
+from awaithumans.server.core.webhook_key_check import configure_webhook_signing
+from awaithumans.utils import webhook_signing
+from awaithumans.utils.constants import (
+    DISCOVERY_FILE_NAME,
+    PAYLOAD_KEY_ENV,
+    WEBHOOK_SECRET_ENV,
+    WEBHOOK_SECRET_PREVIOUS_ENV,
+)
 
 console = Console()
 
@@ -47,6 +54,27 @@ def _check_payload_key() -> tuple[str, str]:
         )
     except EncryptionKeyError as e:
         return ("fail", f"AWAITHUMANS_PAYLOAD_KEY invalid: {e}")
+
+
+def _check_webhook_secret() -> tuple[str, str]:
+    try:
+        configure_webhook_signing()
+    except (
+        RuntimeError,
+        webhook_signing.PayloadKeyMissingError,
+        webhook_signing.PayloadKeyInvalidError,
+    ) as e:
+        return ("fail", f"Webhook signing misconfigured: {e}")
+    if webhook_signing.active_root_env() == PAYLOAD_KEY_ENV:
+        return (
+            "warn",
+            f"{WEBHOOK_SECRET_ENV} not set — webhook receivers must hold "
+            f"{PAYLOAD_KEY_ENV}. Set a separate {WEBHOOK_SECRET_ENV}.",
+        )
+    rotating = (
+        " (+ previous secret accepted)" if os.environ.get(WEBHOOK_SECRET_PREVIOUS_ENV) else ""
+    )
+    return ("pass", f"{WEBHOOK_SECRET_ENV} set{rotating}")
 
 
 def _check_admin_api_token() -> tuple[str, str]:
@@ -143,6 +171,7 @@ def doctor() -> None:
 
     checks = [
         _check_payload_key,
+        _check_webhook_secret,
         _check_admin_api_token,
         _check_database,
         _check_slack_token_shape,

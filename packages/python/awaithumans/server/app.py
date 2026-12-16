@@ -37,15 +37,23 @@ from awaithumans.server.core.encryption import (
 from awaithumans.server.core.exceptions import exception_handlers
 from awaithumans.server.core.logging_config import setup_logging
 from awaithumans.server.core.middleware import RequestIDMiddleware
+from awaithumans.server.core.webhook_key_check import configure_webhook_signing
 from awaithumans.server.db.connection import close_db, init_db
 from awaithumans.server.routes import (
+    agent_keys,
     auth,
+    away,
     email,
     health,
+    project_records,
+    project_webhooks,
+    projects,
     setup,
     slack,
     stats,
     status,
+    task_approvals,
+    task_assignment,
     tasks,
     users,
     version,
@@ -53,6 +61,7 @@ from awaithumans.server.routes import (
 )
 from awaithumans.server.routes import embed as embed_routes
 from awaithumans.server.services.embed_token_service import parse_origin_allowlist
+from awaithumans.server.services.escalation_scheduler import run_escalation_scheduler
 from awaithumans.server.services.timeout_scheduler import run_timeout_scheduler
 from awaithumans.server.services.user_service import count_users
 from awaithumans.server.services.webhook_scheduler import run_webhook_scheduler
@@ -165,6 +174,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         scheduler_task = asyncio.create_task(run_timeout_scheduler())
         webhook_task = asyncio.create_task(run_webhook_scheduler())
+        escalation_task = asyncio.create_task(run_escalation_scheduler())
         banner_task: asyncio.Task[None] | None = None
         if setup_url:
             banner_task = asyncio.create_task(_print_banner_after_startup(setup_url))
@@ -187,10 +197,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await banner_task
     scheduler_task.cancel()
     webhook_task.cancel()
+    escalation_task.cancel()
     with suppress(asyncio.CancelledError):
         await scheduler_task
     with suppress(asyncio.CancelledError):
         await webhook_task
+    with suppress(asyncio.CancelledError):
+        await escalation_task
     await close_db()
     logger.info("Server shut down")
 
@@ -379,6 +392,10 @@ def create_app(*, serve_dashboard: bool = True) -> FastAPI:
             "print(secrets.token_urlsafe(32))'"
         )
 
+    # Outbound webhooks get their own signing root so receivers never
+    # need PAYLOAD_KEY. Fails fast on a malformed / reused secret.
+    configure_webhook_signing()
+
     # CORS sanity check. Below we set `allow_credentials = (origins
     # != "*")`, which means the moment an operator narrows the origin
     # list at all, credentials flip on. If the narrowed list contains
@@ -440,13 +457,20 @@ def create_app(*, serve_dashboard: bool = True) -> FastAPI:
     app.include_router(status.router, prefix="/api")
     app.include_router(stats.router, prefix="/api")
     app.include_router(tasks.router, prefix="/api")
+    app.include_router(task_assignment.router, prefix="/api")
+    app.include_router(task_approvals.router, prefix="/api")
+    app.include_router(away.router, prefix="/api")
     app.include_router(health.router, prefix="/api")
     app.include_router(version.router, prefix="/api")
     app.include_router(slack.router, prefix="/api")
     app.include_router(email.router, prefix="/api")
     app.include_router(users.router, prefix="/api")
+    app.include_router(projects.router, prefix="/api")
+    app.include_router(agent_keys.router, prefix="/api")
     app.include_router(setup.router, prefix="/api")
     app.include_router(webhook_deliveries.router, prefix="/api")
+    app.include_router(project_webhooks.router, prefix="/api")
+    app.include_router(project_records.router, prefix="/api")
     app.include_router(embed_routes.router)
 
     # ── Dashboard static files ───────────────────────────────────────

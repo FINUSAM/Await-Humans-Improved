@@ -10,7 +10,12 @@
  * and only validates user inputs (payload/response against caller schemas).
  */
 
-import type { TaskStatus, VerifierConfig } from "../types/index.js";
+import type {
+	ApprovalStage,
+	EscalationPolicy,
+	TaskStatus,
+	VerifierConfig,
+} from "../types/index.js";
 
 // ─── POST /api/tasks ─────────────────────────────────────────────────
 
@@ -27,6 +32,51 @@ export interface CreateTaskRequestWire {
 	verifier_config: unknown | null;
 	redact_payload: boolean;
 	callback_url: string | null;
+	approvals?: ApprovalStageWire[] | null;
+	action?: Record<string, unknown> | null;
+	escalation?: EscalationPolicyWire | null;
+}
+
+export interface EscalationPolicyWire {
+	remind_at_percent?: number;
+	escalate_at_percent?: number;
+	role?: string;
+}
+
+export function serializeEscalation(
+	policy: EscalationPolicy | undefined,
+): EscalationPolicyWire | null {
+	if (!policy) return null;
+	const wire: EscalationPolicyWire = {};
+	if (policy.remindAtPercent !== undefined) wire.remind_at_percent = policy.remindAtPercent;
+	if (policy.escalateAtPercent !== undefined) wire.escalate_at_percent = policy.escalateAtPercent;
+	if (policy.role !== undefined) wire.role = policy.role;
+	return wire;
+}
+
+export interface ApprovalStageWire {
+	name?: string;
+	required?: number;
+	role?: string;
+	access_level?: string;
+	pool?: string;
+	emails?: string[];
+}
+
+export function serializeApprovals(
+	stages: ApprovalStage[] | undefined,
+): ApprovalStageWire[] | null {
+	if (!stages || stages.length === 0) return null;
+	return stages.map((s) => {
+		const wire: ApprovalStageWire = {};
+		if (s.name !== undefined) wire.name = s.name;
+		if (s.required !== undefined) wire.required = s.required;
+		if (s.role !== undefined) wire.role = s.role;
+		if (s.accessLevel !== undefined) wire.access_level = s.accessLevel;
+		if (s.pool !== undefined) wire.pool = s.pool;
+		if (s.emails !== undefined) wire.emails = s.emails;
+		return wire;
+	});
 }
 
 export interface CreateTaskResponseWire {
@@ -56,9 +106,23 @@ export function serializeAssignTo(assignTo: unknown): unknown | null {
 	if (assignTo == null) return null;
 	if (typeof assignTo === "string") return { email: assignTo };
 	if (Array.isArray(assignTo)) return { emails: assignTo };
-	if (typeof assignTo === "object") return assignTo;
+	if (typeof assignTo === "object") {
+		// The server reads snake_case keys. Passing camelCase through
+		// verbatim silently dropped `accessLevel` (routing by role only)
+		// and `userId` (task left unassigned).
+		const wire: Record<string, unknown> = {};
+		for (const [key, value] of Object.entries(assignTo)) {
+			wire[ASSIGN_TO_WIRE_KEYS[key] ?? key] = value;
+		}
+		return wire;
+	}
 	return { value: String(assignTo) };
 }
+
+const ASSIGN_TO_WIRE_KEYS: Record<string, string> = {
+	accessLevel: "access_level",
+	userId: "user_id",
+};
 
 // ─── Verifier translation ────────────────────────────────────────────
 

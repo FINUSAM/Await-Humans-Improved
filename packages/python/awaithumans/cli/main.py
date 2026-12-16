@@ -27,6 +27,8 @@ except ImportError:
 
 from awaithumans.cli.commands.add_user import add_user
 from awaithumans.cli.commands.bootstrap_operator import bootstrap_operator
+from awaithumans.cli.commands.create_agent_key import create_agent_key
+from awaithumans.cli.commands.create_project import create_project
 from awaithumans.cli.commands.create_service_key import create_service_key
 from awaithumans.cli.commands.dev import dev
 from awaithumans.cli.commands.doctor import doctor
@@ -55,6 +57,8 @@ app.command("set-password")(set_password_cmd)
 app.command("create-service-key")(create_service_key)
 app.command("list-service-keys")(list_service_keys)
 app.command("revoke-service-key")(revoke_service_key)
+app.command("create-project")(create_project)
+app.command("create-agent-key")(create_agent_key)
 app.command()(version)
 
 if __name__ == "__main__":

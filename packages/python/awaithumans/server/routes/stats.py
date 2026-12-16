@@ -6,9 +6,10 @@ dashboard auth middleware like every other authenticated API.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from awaithumans.server.core.task_auth import task_list_scope
 from awaithumans.server.db.connection import get_session
 from awaithumans.server.schemas.stats import TaskStats
 from awaithumans.server.services.stats_service import get_task_stats
@@ -24,6 +25,7 @@ _MAX_WINDOW_DAYS = 365
 
 @router.get("/tasks", response_model=TaskStats)
 async def task_stats(
+    request: Request,
     window_days: int = Query(
         default=30,
         ge=_MIN_WINDOW_DAYS,
@@ -32,4 +34,6 @@ async def task_stats(
     ),
     session: AsyncSession = Depends(get_session),
 ) -> TaskStats:
-    return await get_task_stats(session, window_days=window_days)
+    # Same visibility as the task list: only cases the caller may see count.
+    scope = await task_list_scope(request, session)
+    return await get_task_stats(session, window_days=window_days, scope=scope)

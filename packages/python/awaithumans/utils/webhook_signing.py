@@ -11,10 +11,15 @@ first webhook.
 
 What this module does:
 
-  - Derive a 32-byte HMAC key from `AWAITHUMANS_PAYLOAD_KEY` via
-    HKDF-SHA256 with channel-scoped salt + info, so a leak of any
-    other downstream subkey (sessions, magic links) doesn't
-    compromise webhook signing.
+  - Derive a 32-byte HMAC key via HKDF-SHA256 (channel-scoped salt +
+    info) from a dedicated root, `AWAITHUMANS_WEBHOOK_SECRET`.
+    Webhook receivers run outside the server, so they must not hold
+    `AWAITHUMANS_PAYLOAD_KEY` — that key also roots session cookies
+    and at-rest encryption, so a receiver holding it could forge a
+    reviewer's dashboard session. When WEBHOOK_SECRET is unset we fall
+    back to PAYLOAD_KEY (legacy behaviour; the server warns at boot).
+  - Accept `AWAITHUMANS_WEBHOOK_SECRET_PREVIOUS` on verify only, so
+    the secret can be rotated without breaking in-flight retries.
   - Sign a request body to produce the `sha256=<hex>` value of the
     `X-Awaithumans-Signature` header.
   - Verify an incoming signature with constant-time comparison,
@@ -42,13 +47,17 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from awaithumans.utils.constants import (
     HMAC_SHA256_DIGEST_BYTES,
+    PAYLOAD_KEY_ENV,
     WEBHOOK_HKDF_INFO,
     WEBHOOK_HKDF_SALT,
+    WEBHOOK_SECRET_ENV,
+    WEBHOOK_SECRET_PREVIOUS_ENV,
 )
 
 
 class PayloadKeyMissingError(RuntimeError):
-    """Raised when AWAITHUMANS_PAYLOAD_KEY is unset or unreadable.
+    """Raised when neither AWAITHUMANS_WEBHOOK_SECRET nor the legacy
+    AWAITHUMANS_PAYLOAD_KEY fallback is set.
 
     Distinct error class so callers can choose to surface a clearer
     "the webhook receiver isn't configured" message instead of a
@@ -56,11 +65,12 @@ class PayloadKeyMissingError(RuntimeError):
 
 
 class PayloadKeyInvalidError(RuntimeError):
-    """Raised when AWAITHUMANS_PAYLOAD_KEY is set but not a valid
-    32-byte base64 value. Most often a copy-paste truncation."""
+    """Raised when the webhook root (WEBHOOK_SECRET, its _PREVIOUS, or
+    the PAYLOAD_KEY fallback) is set but not a valid 32-byte base64
+    value. Most often a copy-paste truncation."""
 
 
-def _decode_payload_key(raw: str) -> bytes:
+def _decode_payload_key(raw: str, env_name: str = PAYLOAD_KEY_ENV) -> bytes:
     """Accept urlsafe-base64 or standard base64, with or without
     padding. Mirrors `server.core.encryption.get_key` exactly so
     a single PAYLOAD_KEY produces the same bytes whether it's used
@@ -76,61 +86,95 @@ def _decode_payload_key(raw: str) -> bytes:
             decoded = None
     if decoded is None:
         raise PayloadKeyInvalidError(
-            "AWAITHUMANS_PAYLOAD_KEY is not valid base64. "
+            f"{env_name} is not valid base64. "
             "Regenerate with: python -c 'import secrets; print(secrets.token_urlsafe(32))'"
         )
     if len(decoded) != HMAC_SHA256_DIGEST_BYTES:
         raise PayloadKeyInvalidError(
-            f"AWAITHUMANS_PAYLOAD_KEY must decode to {HMAC_SHA256_DIGEST_BYTES} "
+            f"{env_name} must decode to {HMAC_SHA256_DIGEST_BYTES} "
             f"bytes; got {len(decoded)}. Generate with: "
             "python -c 'import secrets; print(secrets.token_urlsafe(32))'"
         )
     return decoded
 
 
+def active_root_env() -> str | None:
+    """Which env var currently roots webhook signing, or None if neither
+    is set. Lets the server's boot check and `awaithumans doctor` tell
+    the operator whether they're still on the legacy PAYLOAD_KEY path."""
+    if os.environ.get(WEBHOOK_SECRET_ENV):
+        return WEBHOOK_SECRET_ENV
+    if os.environ.get(PAYLOAD_KEY_ENV):
+        return PAYLOAD_KEY_ENV
+    return None
+
+
 @lru_cache(maxsize=1)
 def _root_key() -> bytes:
-    """Resolve and validate the root PAYLOAD_KEY once per process.
+    """Resolve and validate the webhook root key once per process.
 
+    Prefers AWAITHUMANS_WEBHOOK_SECRET; falls back to PAYLOAD_KEY.
     Reads directly from `os.environ` so the utils module stays free
-    of the server's `pydantic-settings` dependency. Production
-    deployments set the env var via their normal config; tests can
+    of the server's `pydantic-settings` dependency. Tests can
     monkeypatch `os.environ` and call `reset_cache()`."""
-    raw = os.environ.get("AWAITHUMANS_PAYLOAD_KEY")
-    if not raw:
+    env_name = active_root_env()
+    if env_name is None:
         raise PayloadKeyMissingError(
-            "AWAITHUMANS_PAYLOAD_KEY is not set. The webhook signing "
-            "key derives from it; both the awaithumans server AND "
+            f"{WEBHOOK_SECRET_ENV} is not set. The awaithumans server AND "
             "any callback receiver verifying webhooks need the same "
             "value. Generate with:\n"
             "  python -c 'import secrets; print(secrets.token_urlsafe(32))'"
         )
-    return _decode_payload_key(raw)
+    return _decode_payload_key(os.environ[env_name], env_name)
 
 
-@lru_cache(maxsize=1)
-def _hmac_key() -> bytes:
-    """HKDF-SHA256 over the root key, channel-scoped to webhooks.
+def _derive(root: bytes) -> bytes:
+    """HKDF-SHA256 over a root key, channel-scoped to webhooks.
 
-    Channel-scoped salt — the same root key signs sessions, magic
-    links, AND webhooks, but each one derives a distinct subkey so
-    a leak of any one downstream key doesn't compromise the others.
-    Bumping `WEBHOOK_HKDF_INFO` is a versioned breaking change —
-    old signatures stop verifying, callers must migrate."""
+    Bumping `WEBHOOK_HKDF_INFO` is a versioned breaking change — old
+    signatures stop verifying, callers must migrate. The TS adapters
+    mirror these parameters exactly."""
     return HKDF(
         algorithm=SHA256(),
         length=HMAC_SHA256_DIGEST_BYTES,
         salt=WEBHOOK_HKDF_SALT,
         info=WEBHOOK_HKDF_INFO,
-    ).derive(_root_key())
+    ).derive(root)
+
+
+@lru_cache(maxsize=1)
+def _hmac_key() -> bytes:
+    return _derive(_root_key())
+
+
+@lru_cache(maxsize=1)
+def _previous_hmac_key() -> bytes | None:
+    """Verify-only key from WEBHOOK_SECRET_PREVIOUS, or None."""
+    raw = os.environ.get(WEBHOOK_SECRET_PREVIOUS_ENV)
+    if not raw:
+        return None
+    return _derive(_decode_payload_key(raw, WEBHOOK_SECRET_PREVIOUS_ENV))
 
 
 def reset_cache() -> None:
-    """Drop both cached keys — used by tests that swap PAYLOAD_KEY.
+    """Drop cached keys — used by tests that swap the env vars.
     Without this, a fixture that mutates the env var sees stale
     bytes from the first test that ran in the process."""
     _root_key.cache_clear()
     _hmac_key.cache_clear()
+    _previous_hmac_key.cache_clear()
+
+
+def validate_configuration() -> None:
+    """Resolve every configured webhook key now, raising on a missing or
+    malformed value. Called at server boot so a bad secret fails the
+    deploy instead of the first webhook."""
+    _hmac_key()
+    _previous_hmac_key()
+
+
+def _signature_with(key: bytes, body: bytes) -> str:
+    return "sha256=" + hmac.new(key, body, hashlib.sha256).hexdigest()
 
 
 def sign_body(body: bytes) -> str:
@@ -140,8 +184,7 @@ def sign_body(body: bytes) -> str:
     examples) can produce signatures the same way the awaithumans
     server does. Receivers should use `verify_signature` instead —
     constant-time and tolerant of the optional `sha256=` prefix."""
-    mac = hmac.new(_hmac_key(), body, hashlib.sha256).hexdigest()
-    return f"sha256={mac}"
+    return _signature_with(_hmac_key(), body)
 
 
 def verify_signature(*, body: bytes, signature: str | None) -> bool:
@@ -151,12 +194,18 @@ def verify_signature(*, body: bytes, signature: str | None) -> bool:
     to verify incoming webhook bodies before signalling a workflow.
     `signature` is the header value as received (may include the
     `sha256=` prefix or just be the hex digest). Both shapes are
-    accepted; missing/empty signatures fail closed.
+    accepted; missing/empty signatures fail closed. Signatures made
+    with WEBHOOK_SECRET_PREVIOUS are also accepted during rotation.
     """
     if not signature:
         return False
-    expected = sign_body(body)
-    if hmac.compare_digest(signature, expected):
-        return True
     # Tolerate header-value-without-prefix (some routing layers strip).
-    return hmac.compare_digest(signature, expected.removeprefix("sha256="))
+    supplied = signature if signature.startswith("sha256=") else f"sha256={signature}"
+    keys = [_hmac_key()]
+    previous = _previous_hmac_key()
+    if previous is not None:
+        keys.append(previous)
+    # Evaluate every candidate (no short-circuit) so timing doesn't
+    # reveal which key matched.
+    matches = [hmac.compare_digest(supplied, _signature_with(k, body)) for k in keys]
+    return any(matches)

@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field, field_serializer
 
 from awaithumans.server.schemas._datetime import utc_iso
-from awaithumans.types import TaskStatus
+from awaithumans.types import ApprovalStage, EscalationPolicy, TaskStatus
 from awaithumans.utils.constants import MAX_TIMEOUT_SECONDS, MIN_TIMEOUT_SECONDS
 
 
@@ -20,11 +20,25 @@ class CreateTaskRequest(BaseModel):
     form_definition: dict[str, Any] | None = None
     timeout_seconds: int = Field(ge=MIN_TIMEOUT_SECONDS, le=MAX_TIMEOUT_SECONDS)
     idempotency_key: str
+    # Project slug or id. Agent keys are bound to one project: omit this,
+    # or pass that same project. The legacy admin token may name any
+    # project; omitted → the default project.
+    project: str | None = None
     assign_to: dict[str, Any] | None = None
     notify: list[str] | None = None
     verifier_config: dict[str, Any] | None = None
     redact_payload: bool = False
     callback_url: str | None = None
+    # Review stages after the assignee's decision. Each needs `required`
+    # distinct approvers; nobody acts in two stages. None → the
+    # assignee's decision is final (subject to the project's minimum).
+    approvals: list[ApprovalStage] | None = None
+    # The exact action the agent will execute if approved. Stored
+    # unchanged and fingerprinted; every approval records the
+    # fingerprint of the action + decision it approved.
+    action: dict[str, Any] | None = None
+    # Reminder / escalation override for this case (else the project's).
+    escalation: EscalationPolicy | None = None
     # Optional caller-supplied context shown to reviewers verbatim
     # in Slack + on the dashboard. Free-form key-value strings —
     # nested structures are rejected here so the rendering surfaces
@@ -74,8 +88,23 @@ class CompleteTaskRequest(BaseModel):
     completed_via_channel: str | None = None
 
 
+class ReassignTaskRequest(BaseModel):
+    """Move a case to another reviewer in its project."""
+
+    user_id: str
+
+
+class AssigneeCandidate(BaseModel):
+    """Someone a case may be reassigned to."""
+
+    user_id: str
+    email: str | None
+    display_name: str | None
+
+
 class TaskResponse(BaseModel):
     id: str
+    project_id: str | None = None
     idempotency_key: str
     task: str
     payload: dict[str, Any] | None = None
@@ -117,6 +146,19 @@ class TaskResponse(BaseModel):
     completed_by_display_name: str | None = None
     completed_by_slack_user_id: str | None = None
     completed_via_channel: str | None = None
+    # Approval chain — see docs/self-hosting/approval-chains.
+    approval_chain: list[dict[str, Any]] | None = None
+    approval_stage: int = 0
+    approval_round: int = 0
+    proposed_response: dict[str, Any] | None = None
+    action: dict[str, Any] | None = None
+    action_fingerprint: str | None = None
+    # Reminders and escalation for the current holder.
+    escalation_policy: dict[str, Any] | None = None
+    remind_at: datetime | None = None
+    escalate_at: datetime | None = None
+    reminded_at: datetime | None = None
+    escalated_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -126,6 +168,10 @@ class TaskResponse(BaseModel):
         "completed_at",
         "timed_out_at",
         "response_redacted_at",
+        "remind_at",
+        "escalate_at",
+        "reminded_at",
+        "escalated_at",
     )
     def _ser_dt(self, dt: datetime | None) -> str | None:
         return utc_iso(dt)

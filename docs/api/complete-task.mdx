@@ -5,24 +5,24 @@ description: "Submit a human's response. Triggers the verifier if configured."
 
 ```http
 POST /api/tasks/{id}/complete
-Authorization: Bearer <ADMIN_API_TOKEN>   (or session cookie)
+Cookie: <dashboard session of the case's assignee>
 Content-Type: application/json
 ```
 
 Records the human's response and transitions the task toward a terminal status. If a verifier is configured, this endpoint runs the LLM call inline before deciding the final status.
 
-The dashboard's "Submit" button hits this endpoint. So do the Slack modal `view_submission` handler and the email magic-link confirmation page (each with their own auth shape — Slack signature, magic-link token).
+The dashboard's "Submit" button hits this endpoint. With `AWAITHUMANS_DECISIONS_DASHBOARD_ONLY=false`, the Slack modal and email magic-link pages complete tasks too, under the same assignee rule.
 
 ## Authorization
 
 | Caller | Allowed? |
 |---|---|
-| Admin bearer token | ✓ |
-| Operator session | ✓ |
-| Assignee session | ✓ |
-| Other logged-in user | 403 |
+| Session of the assignee, holding `decide_cases` in the case's project | ✓ |
+| Any other session (project admin, lead, platform admin) | 403 — claim or reassign the case instead |
+| Admin bearer token / agent key | 403 — tokens create and track cases, never decide them |
+| Embed token | 403 `decisions_dashboard_only` (allowed only when that setting is off) |
 
-The assignee check is the security-critical bit — a non-operator can complete only their own assigned tasks.
+See [Who decides a case](/self-hosting/decisions). If the case is reassigned while a submission is in flight, the submission fails with `403 TASK_NOT_ASSIGNED_TO_YOU`.
 
 ## Request
 
@@ -37,8 +37,8 @@ The assignee check is the security-critical bit — a non-operator can complete 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `response` | object | yes | Must validate against the task's `response_schema`. |
-| `completed_by_email` | string \| null | no | Override stamped attribution. Browser-driven calls leave null and the server reads the session. |
-| `completed_via_channel` | string \| null | no | Free-form channel identifier (`dashboard`, `slack`, `email`). Used by the audit log. |
+| `completed_by_email` | string \| null | no | Ignored. The server records the signed-in user. |
+| `completed_via_channel` | string \| null | no | Ignored. The server records `dashboard`. |
 
 ## Response
 
